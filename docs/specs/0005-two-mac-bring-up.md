@@ -55,8 +55,9 @@ tested, so that the first two-Mac session is spent running checks, not writing c
   evidence contract. The Phase 1 validator does not accept them. The P2-C/P2-D evidence format
   is agreed by the team after a real run, not before.
 - **Evidence rules still apply.** A run refuses a checkout with uncommitted changes or no commit,
-  refuses a `SIMULATED-` run ID, checks the model config against the lock, writes each record
-  with exclusive create (never overwrites), and records the git commit, package versions,
+  refuses a `SIMULATED-` run ID, checks the model config against the lock, refuses a run
+  directory that already exists, writes each record with exclusive create (never overwrites),
+  and records the git commit, package versions,
   workload and lock hashes. Times come from each process's `perf_counter_ns` and are never
   compared across Macs.
 - **A hang becomes a failed run.** After `--timeout-s` (default 900 s) a rank writes an error

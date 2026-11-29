@@ -35,11 +35,14 @@ addresses):
 {"<m4>": <the M4's host entry>, "<second>": <the second Mac's host entry>}
 ```
 
-Then let the plan order it:
+Then let the plan order it. The hostfile depends only on the device order, so write one per order
+into `results/hostfiles/`, never into a run directory: every run below writes a new directory
+named by its run ID (`<id>`), and the scripts refuse one that already exists.
 
 ```sh
+mkdir -p results/hostfiles
 python -m weave.runtime.launch hostfile --device-order <m4> <second> --split 10 18 \
-  --hosts experiments/phase2/hosts.json --output results/<id>/hostfile.json
+  --hosts experiments/phase2/hosts.json --output results/hostfiles/<m4>-<second>.json
 ```
 
 `python -m weave.runtime.launch plan --device-order <m4> <second> --split 10 18` prints the
@@ -51,7 +54,7 @@ mapping without writing anything: logical `[10, 18]` on `[<m4>, <second>]` launc
 RING over the network first; JACCL only after its own hardware gate.
 
 ```sh
-mlx.launch --backend ring --hostfile results/<id>/hostfile.json -- \
+mlx.launch --backend ring --hostfile results/hostfiles/<m4>-<second>.json -- \
   <venv>/bin/python <repo>/scripts/phase2/distributed_smoke.py --output-dir <repo>/results/<id>
 ```
 
@@ -72,10 +75,12 @@ python scripts/phase2/pipeline_generate.py --device-order <m4> --split 28 \
 ## P2-C: equal split `[14, 14]` (T14, Jainil)
 
 ```sh
-mlx.launch --backend ring --hostfile results/<id>/hostfile.json -- \
+mlx.launch --backend ring --hostfile results/hostfiles/<m4>-<second>.json -- \
   <venv>/bin/python <repo>/scripts/phase2/pipeline_generate.py \
   --device-order <m4> <second> --split 14 14 --output-dir <repo>/results/<id>
 ```
+
+Use a new `<id>`, not the P2-B one.
 
 Copy the other Mac's `rank-<r>.json` next to this Mac's, then check the run:
 
@@ -93,6 +98,7 @@ hangs past `--timeout-s` writes an error record and exits 3.
 ## P2-D: unequal split `[10, 18]` (T15, Jainil)
 
 Same commands with `--split 10 18`, in both device orders (`<m4> <second>` and
-`<second> <m4>`), each in a new run directory with its own hostfile. Every run loads a fresh
+`<second> <m4>`), each with a new `<id>` and the hostfile for its order
+(`results/hostfiles/<second>-<m4>.json` for the second, written as above). Every run loads a fresh
 model, so no truncated model is reused. Pass: `check-run` exits 0 for both orders, and the
 single-device command above still runs unchanged.

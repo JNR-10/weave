@@ -68,7 +68,7 @@ def main() -> None:
     if json.loads(config_bytes) != lock["config"]:
         raise ValueError("model lock's embedded config differs from config.json")
 
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     provenance = git_provenance(source_checkout(), out)
     if provenance["git_commit"] is None or provenance["git_dirty"] is not False:
         raise RuntimeError(f"start from a clean, committed checkout: {provenance}")

@@ -32,7 +32,7 @@ def main() -> None:
     world = mx.distributed.init(backend=args.backend)
     rank, size = world.rank(), world.size()
     out = Path(args.output_dir)
-    out.mkdir(parents=True, exist_ok=True)
+    out.mkdir(parents=True, exist_ok=False)
     record = {
         "record": "weave-phase2-transport-smoke",
         "record_version": "draft-1",
