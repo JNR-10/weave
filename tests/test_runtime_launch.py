@@ -318,8 +318,14 @@ def test_weight_files_handle_qwen35_names():
     weights = _qwen35_weight_map(32)
     both = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
     assert local_weight_files(weights, 16, 32, 32) == both
-    with pytest.raises(ValueError, match=r"no weights for layers \[31\]"):
-        local_weight_files({k: v for k, v in weights.items() if ".layers.31." not in k}, 0, 10, 32)
+    # Drop text layer 26, which has a vision block of the same number (Urmi's PR #8 review): if
+    # "vision_tower.blocks.26" were read as a layer, the missing text layer 26 would go unnoticed.
+    assert "vision_tower.blocks.26.mlp.linear_fc2.weight" in weights
+    missing = {
+        k: v for k, v in weights.items() if ".layers.26." not in k and ".layers.31." not in k
+    }
+    with pytest.raises(ValueError, match=r"no weights for layers \[26, 31\]"):
+        local_weight_files(missing, 0, 10, 32)
 
 
 @pytest.mark.parametrize("layers", [32, 40, 64])
