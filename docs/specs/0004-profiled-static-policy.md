@@ -45,3 +45,53 @@ live signals have to justify.
 Like B0–B2, B3 chooses a candidate by plan ID and never builds its own layout or re-estimates
 memory. It writes a decision record with policy name `profiled_static`.
 
+## Implementation Decisions
+
+### Stage profile (proposal for Mohit, T16 / P2-E)
+
+One JSON file per profiling session, measured on the real Macs with the locked model:
+
+- **Identity:** `schema_version`, `source`, `simulation`, `profile_id` (prefixed `SIMULATED-`
+  exactly when simulated), `model_id`, `model_revision`, quantization, KV-cache precision,
+  `git_commit`, and the run IDs it was computed from.
+- **Conditions:** the cluster (chips, RAM, GPU wired limit), backend and link, macOS and library
+  versions, power state, thermal state at start and end, and swap at start and end. A profile taken
+  under induced load, on battery, or with swap in use is refused.
+- **Per device and per layer type** (`full_attention`, `linear_attention`, `sliding_attention`,
+  `moe`, as the model's `config.json` declares them):
+  - `prefill_ms_per_layer` at **at least two prompt lengths** (for example 1024 and 4096 tokens), so
+    the reader can fit time as a function of length instead of assuming one length fits all;
+  - `decode_ms_per_layer` at **at least two context lengths**, because full-attention decode slows
+    as the context grows and linear attention does not;
+  - each value as a median with its sample count and its p95, so the spread is visible.
+- **Per connected device pair** (ordered, with backend): the time for one boundary hand-off of the
+  hidden state at prefill size (prompt tokens × hidden size × bytes per value) and at decode size
+  (one token), each as median, p95 and sample count.
+- **Per device group:** any collective the model's forward pass ends with (for example an
+  all-gather of the hidden state), at prefill and decode size, **measured, not assumed**. The Qwen2
+  behaviour seen on the M4 is checked again for each new model.
+- **Layer-type map:** the per-layer type list read from the locked `config.json`, so the profile and
+  the model agree on which layer is which.
+
+### Prediction at concurrency 1
+
+For a candidate with stages `s` on devices `d(s)`, layers `l` in each stage, and boundaries `b`:
+
+```
+prefill(P)  = Σ_s Σ_{l in s} prefill_ms[d(s), type(l), P]  + Σ_b prefill_transfer_ms[b, P] + prefill_collective_ms
+decode(C)   = Σ_s Σ_{l in s} decode_ms[d(s), type(l), C]   + Σ_b decode_transfer_ms[b]    + decode_collective_ms
+end_to_end  = prefill(P) + Σ_{t=1}^{G−1} decode(P + t)
+```
+
+- `P` is the prompt length and `G` the number of generated tokens of the profile's declared
+  workload. Values between measured lengths are interpolated linearly, and values outside them are
+  refused, never extrapolated.
+- Stage times are **summed**, not maximized: one autoregressive request does not overlap the
+  stages.
+- A single-device candidate has no transfer and no collective term. Single-Mac plans compete on the
+  same measured footing, so "do not distribute" can win (RQ2).
+- **Throughput objective (defined, not used in v1):** with several requests in flight and an
+  actually overlapped pipeline, the slowest stage including its outgoing transfer is the
+  bottleneck. B3 v1 uses latency only, because the runtime serves one request at a time and P2-E
+  has not shown overlap; switching objective needs its own review.
+
