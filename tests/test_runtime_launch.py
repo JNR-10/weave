@@ -313,7 +313,7 @@ def _qwen35_weight_map(layers: int) -> dict[str, str]:
 
 
 def test_weight_files_handle_qwen35_names():
-    # docs/research/2026-12-mlx-lm-qwen3.5-pipeline.md: layers sit under language_model.model and
+    # docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md: layers sit under language_model.model and
     # the vision tower's "blocks.N" must not be read as a decoder layer.
     weights = _qwen35_weight_map(32)
     both = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]

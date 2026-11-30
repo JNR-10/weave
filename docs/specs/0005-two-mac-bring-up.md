@@ -48,7 +48,7 @@ tested, so that the first two-Mac session is spent running checks, not writing c
   must generate the same token IDs, and the two-Mac tokens must equal the single-device
   reference from the same script on the same prompt. The installed Qwen2Model all-gathers the
   final hidden state, so every rank computes the same logits; Qwen3.5 in the same mlx-lm does
-  too (`docs/research/2026-12-mlx-lm-qwen3.5-pipeline.md`). A mismatch is reported with its token
+  too (`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`). A mismatch is reported with its token
   index; no tolerance is applied, because none has been agreed.
 - **Every layer exactly once.** `check-run` requires one record per rank, the planned Mac and
   range per rank, and a union of ranges equal to `[0, L)` with no overlap.
