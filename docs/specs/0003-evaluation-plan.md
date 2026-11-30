@@ -166,7 +166,9 @@ single run.
 - **Confidence intervals:** a two-level bootstrap (resample repeats, then requests within each
   repeat; 10,000 resamples with a fixed seed) gives a 95% interval for each arm's p95 and for the
   ratio `p95(candidate) / p95(reference)`. Resampling repeats first respects that requests in one
-  repeat share a server start and a thermal state.
+  repeat share a server start and a thermal state. A resample where both arms' p95 is a failed
+  request counts as a tie (ratio 1); the ratio is undefined only when both arms' pooled p95 is.
+  The failed and out-of-memory count an arm declares must equal the failed requests in its values.
 - **BETTER** in a scenario requires all of:
   1. both cells complete, and both pass the validity and fidelity gates;
   2. the candidate has no more failed and out-of-memory requests than the reference (RQ1 says "lower

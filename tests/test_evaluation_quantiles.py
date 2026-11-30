@@ -51,23 +51,23 @@ def test_inf_sorts_last_and_is_returned_when_the_rank_reaches_it():
 
 
 def test_p99_is_none_below_the_minimum_count_and_present_at_it():
-    below = latency_summary([float(i) for i in range(1, 100)])
+    below = latency_summary([float(i) for i in range(1, 100)], measured_requests=99)
     assert below["n"] == 99
     assert below["p99"] is None
-    at = latency_summary([float(i) for i in range(1, 101)])
+    at = latency_summary([float(i) for i in range(1, 101)], measured_requests=100)
     assert at["n"] == 100
     # ceil(0.99 * 100) = 99.
     assert at["p99"] == 99.0
 
 
 def test_summary_values_at_n_100():
-    s = latency_summary([float(i) for i in range(1, 101)])
+    s = latency_summary([float(i) for i in range(1, 101)], measured_requests=100)
     # ranks: ceil(50)=50, ceil(90)=90, ceil(95)=95.
     assert (s["p50"], s["p90"], s["p95"]) == (50.0, 90.0, 95.0)
 
 
 def test_min_n_for_p99_is_adjustable():
-    assert latency_summary(ONE_TO_TWENTY, min_n_for_p99=20)["p99"] == 20.0
+    assert latency_summary(ONE_TO_TWENTY, measured_requests=20, min_n_for_p99=20)["p99"] == 20.0
 
 
 @pytest.mark.parametrize(
@@ -90,4 +90,15 @@ def test_invalid_input_names_the_field(values, q, field):
 
 def test_summary_refuses_empty_input():
     with pytest.raises(ValueError, match="^values"):
-        latency_summary([])
+        latency_summary([], measured_requests=1)
+
+
+def test_p99_is_gated_on_measured_requests_not_on_values():
+    # Review of PR #5: 2 requests of 128 tokens give 254 inter-token gaps, but p99 needs 100
+    # measured requests (spec 0003, Metrics).
+    gaps = [float(i % 30) for i in range(254)]
+    assert latency_summary(gaps, measured_requests=2)["p99"] is None
+    s = latency_summary(gaps, measured_requests=100)
+    assert s["p99"] is not None
+    assert s["p99_note"] == "rests on few samples"
+    assert latency_summary(gaps, measured_requests=2)["p99_note"] is None

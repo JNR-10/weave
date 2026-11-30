@@ -36,6 +36,13 @@ class ArmEvidence:
             or self.failures < 0
         ):
             raise ValueError(f"failures: expected an integer >= 0, got {self.failures!r}")
+        # A failed or OOM request is inf in the repeats; the count BETTER compares must agree.
+        held = sum(1 for repeat in self.repeats for v in repeat if v == math.inf)
+        if held != self.failures:
+            raise ValueError(
+                f"failures: {self.failures} declared, but the repeats hold {held} failed or "
+                "OOM requests (inf)"
+            )
 
 
 @dataclass(frozen=True)
@@ -96,7 +103,9 @@ def decide(
             f"than the reference ({reference.failures})"
         )
     if not ratio.defined:
-        better_reasons.append("ratio interval is undefined (both quantiles are infinite)")
+        better_reasons.append(
+            "ratio interval is undefined (both arms' pooled p95 is a failed request)"
+        )
     elif not ratio.high < better_limit:  # type: ignore[operator]
         better_reasons.append(f"ratio interval {text} does not lie wholly below {better_limit:.2f}")
     if not better_reasons:

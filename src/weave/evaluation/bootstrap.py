@@ -4,6 +4,10 @@ Resampling repeats first and then requests within each chosen repeat respects th
 repeat share a server start and a thermal state. Every interval takes a required integer seed and
 draws from one ``random.Random`` in a fixed call order, so the same inputs and seed always give the
 same interval. Failed requests are ``math.inf`` and may therefore appear in an interval's ends.
+
+In the ratio interval, a resample where both arms' quantiles are infinite (both fail at that
+quantile) counts as a tie, ratio 1. Only when the pooled quantiles of both arms are infinite is the
+ratio undefined.
 """
 
 import math
@@ -120,7 +124,11 @@ def bootstrap_ratio_interval(
     n_resamples: int = 10_000,
     confidence: float = 0.95,
 ) -> Interval:
-    """Interval of quantile(candidate) / quantile(reference); undefined if any ratio is."""
+    """Interval of quantile(candidate) / quantile(reference); undefined if the pooled ratio is.
+
+    A resample where both quantiles are infinite counts as a tie (1.0): one such draw among
+    thousands must not discard the interval when the pooled quantiles are finite.
+    """
     _check_repeats(candidate_repeats, "candidate_repeats")
     _check_repeats(reference_repeats, "reference_repeats")
     _check_settings(seed, n_resamples, confidence)
@@ -137,8 +145,6 @@ def bootstrap_ratio_interval(
         c = nearest_rank(_resample(candidate_repeats, rng), q)
         r = nearest_rank(_resample(reference_repeats, rng), q)
         ratio = quantile_ratio(c, r)
-        if ratio is None:
-            return undefined
-        ratios.append(ratio)
+        ratios.append(1.0 if ratio is None else ratio)
     low, high = _ends(ratios, confidence)
     return Interval(point, low, high, confidence)

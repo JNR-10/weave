@@ -157,3 +157,21 @@ def test_invalid_settings_name_the_field(kwargs, field):
     settings = {"seed": 1, "n_resamples": 10} | kwargs
     with pytest.raises(ValueError, match=f"^{field}"):
         bootstrap_quantile_interval([[1.0]], **settings)
+
+
+def test_a_resample_where_both_arms_fail_at_the_quantile_counts_as_a_tie():
+    # Review of PR #5: one failure per arm, candidate twice as fast. The pooled p95s are finite
+    # (ratio about 0.52), but with seed 30 one of the 500 resamples draws the failed request 6+
+    # times in both arms. That draw is a tie (ratio 1), not a reason to throw the whole interval
+    # away; before the fix this returned Interval(None, None, None).
+    def one_failure(base: float) -> list[list[float]]:
+        repeats = [[base + ((i * 7 + r * 3) % 40) for i in range(20)] for r in range(5)]
+        repeats[0][19] = math.inf
+        return repeats
+
+    interval = bootstrap_ratio_interval(
+        one_failure(500.0), one_failure(1000.0), seed=30, n_resamples=500
+    )
+    assert interval.defined
+    assert interval.point == pytest.approx(537.0 / 1037.0)  # 95th of 100 is offset 37
+    assert 0.5 < interval.low <= interval.point <= interval.high < 0.55

@@ -101,7 +101,10 @@ def test_a_slower_candidate_is_not_worse_when_a_gate_fails():
 
 def test_a_slower_candidate_with_fewer_failures_is_not_worse():
     # WORSE needs the reference to have no more failures than the candidate.
-    reference = arm(values(1000.0), failures=3)
+    with_three = tuple(
+        rep[:-1] + (math.inf,) if r < 3 else rep for r, rep in enumerate(values(1000.0))
+    )
+    reference = arm(with_three, failures=3)
     decision = decide(arm(values(1300.0)), reference, margin=MARGIN, seed=1, n_resamples=N)
     assert decision.verdict is Verdict.NO_FINDING
 
@@ -136,3 +139,35 @@ def test_margin_below_five_percent_or_at_one_is_refused(margin):
 def test_invalid_failure_count_is_refused():
     with pytest.raises(ValueError, match="^failures"):
         dataclasses.replace(REFERENCE, failures=-1)
+
+
+def test_failures_must_match_the_failed_requests_in_the_repeats():
+    # Review of PR #5: an arm could declare 0 failures while carrying inf latencies, which
+    # would slip past BETTER condition 2.
+    with_two = tuple(
+        rep[:-1] + (math.inf,) if r < 2 else rep for r, rep in enumerate(values(500.0))
+    )
+    assert arm(with_two, failures=2).failures == 2
+    with pytest.raises(ValueError, match="failures: 0 declared, but the repeats hold 2"):
+        arm(with_two, failures=0)
+    with pytest.raises(ValueError, match="failures: 3 declared, but the repeats hold 2"):
+        arm(with_two, failures=3)
+
+
+def test_a_faster_arm_with_one_failure_in_both_arms_is_better():
+    # Same case as the bootstrap tie test: before the fix, one both-failed resample made the
+    # interval undefined and the verdict NO_FINDING.
+    def one_failure(base: float) -> tuple[tuple[float, ...], ...]:
+        return tuple(
+            rep[:-1] + (math.inf,) if r == 0 else rep for r, rep in enumerate(values(base))
+        )
+
+    decision = decide(
+        arm(one_failure(500.0), 1),
+        arm(one_failure(1000.0), 1),
+        margin=MARGIN,
+        seed=30,
+        n_resamples=N,
+    )
+    assert decision.verdict is Verdict.BETTER
+    assert decision.ratio.defined

@@ -35,13 +35,26 @@ def nearest_rank(values: Sequence[float], q: float) -> float:
     return sorted(values)[rank - 1]
 
 
-def latency_summary(values: Sequence[float], *, min_n_for_p99: int = 100) -> dict[str, Any]:
-    """Return n, p50, p90, p95 and p99; p99 is None when fewer than ``min_n_for_p99`` values."""
+def latency_summary(
+    values: Sequence[float], *, measured_requests: int, min_n_for_p99: int = 100
+) -> dict[str, Any]:
+    """Return n, p50, p90, p95 and p99 with its label.
+
+    p99 is gated on measured requests, not on values: an inter-token latency column holds many
+    values per request, and its p99 still rests on that many requests. When reported, it is
+    labelled as resting on few samples (spec 0003, Metrics).
+    """
+    if isinstance(measured_requests, bool) or not isinstance(measured_requests, int):
+        raise ValueError(f"measured_requests: expected an integer, got {measured_requests!r}")
+    if measured_requests < 1:
+        raise ValueError(f"measured_requests: must be >= 1, got {measured_requests!r}")
     n = len(values)
+    report_p99 = measured_requests >= min_n_for_p99
     return {
         "n": n,
         "p50": nearest_rank(values, 0.50),
         "p90": nearest_rank(values, 0.90),
         "p95": nearest_rank(values, 0.95),
-        "p99": nearest_rank(values, 0.99) if n >= min_n_for_p99 else None,
+        "p99": nearest_rank(values, 0.99) if report_p99 else None,
+        "p99_note": "rests on few samples" if report_p99 else None,
     }
