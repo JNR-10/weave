@@ -61,7 +61,9 @@ tested, so that the first two-Mac session is spent running checks, not writing c
   workload and lock hashes. Times come from each process's `perf_counter_ns` and are never
   compared across Macs.
 - **A hang becomes a failed run.** After `--timeout-s` (default 900 s) a rank writes an error
-  record and exits 3, because a peer stuck in a collective never returns.
+  record and exits 3, because a peer stuck in a collective never returns. The first outcome
+  wins (`weave.runtime.outcome`): a timeout that fires as the run finishes exits 3 only if it
+  wrote the error record, so a success record never comes with exit code 3.
 - **Hostfile entry format is not invented.** Entries pass through unchanged from a per-device
   map; only their order is computed. Their format comes from `mlx.launch --help` in the pinned
   environment.
@@ -77,6 +79,9 @@ tested, so that the first two-Mac session is spent running checks, not writing c
 - `tests/test_runtime_mlx_fake.py` (portable, fake `mlx`/`mlx_lm` modules): `pipeline` called
   once with the reversed split; a wrong host refused before any load; a mis-landed pipeline
   refused; the single-device path uses the ordinary loader; a skipping token counter refused.
+- `tests/test_runtime_outcome.py` (portable): the first outcome wins, a timeout after success
+  neither writes nor exits, a timeout first writes the error and exits 3, one writer under
+  contention.
   The fake copies the installed `PipelineMixin` arithmetic, so these tests prove control flow
   only. They are not a substitute for P2-C or P2-D.
 

@@ -16,7 +16,6 @@ import argparse
 import hashlib
 import importlib.metadata
 import json
-import os
 import platform
 import socket
 import threading
@@ -27,6 +26,7 @@ from typing import Any
 
 from weave.runtime.launch import RECORD, RECORD_VERSION, launch_plan
 from weave.runtime.mlx_pipeline import generate, init_group, load_stage
+from weave.runtime.outcome import Outcome, timeout_handler
 from weave.telemetry.baseline import git_provenance, source_checkout
 
 
@@ -96,27 +96,18 @@ def main() -> None:
         "mlx_lm_version": importlib.metadata.version("mlx-lm"),
         **provenance,
     }
-    lock_finish = threading.Lock()
-    finished: list[bool] = []
 
-    def finish(status: str, extra: dict[str, Any]) -> None:
-        """Write this rank's record once: the first outcome wins, a later one is dropped."""
-        with lock_finish:
-            if finished:
-                return
-            finished.append(True)
-            record.update(extra, status=status)
-            rank = record["rank"]
-            name = f"rank-{rank}.json" if rank is not None else f"rank-unknown-{device_id}.json"
-            _write_once(out / name, record)
+    def write(status: str, extra: dict[str, Any]) -> None:
+        record.update(extra, status=status)
+        rank = record["rank"]
+        name = f"rank-{rank}.json" if rank is not None else f"rank-unknown-{device_id}.json"
+        _write_once(out / name, record)
 
-    def on_timeout() -> None:
-        finish(
-            "error", {"error": {"type": "Timeout", "message": f"no result in {args.timeout_s}s"}}
-        )
-        os._exit(3)  # a peer stuck in a collective never returns; leave without joining it
-
-    timer = threading.Timer(args.timeout_s, on_timeout)
+    # The first outcome wins. A timeout exits 3 only if it wrote the error record, so a run that
+    # wrote success never exits with the timeout code.
+    outcome = Outcome(write)
+    finish = outcome.finish
+    timer = threading.Timer(args.timeout_s, timeout_handler(outcome, args.timeout_s))
     timer.daemon = True
     timer.start()
     try:
