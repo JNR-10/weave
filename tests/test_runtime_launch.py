@@ -292,3 +292,49 @@ def test_check_run_command_exit_code_follows_the_result(tmp_path, capsys):
         paths.append(str(path))
     assert main(["check-run", *paths]) == 1
     assert json.loads(capsys.readouterr().out)["rank_divergence"] == {"1": 2}
+
+
+def _qwen35_weight_map(layers: int) -> dict[str, str]:
+    """Key names of mlx-community/Qwen3.5-9B-MLX-4bit (rev 938d891): a vision-language checkpoint."""
+    weights = {
+        "language_model.model.embed_tokens.weight": "model-00001-of-00002.safetensors",
+        "vision_tower.blocks.0.attn.qkv.weight": "model-00001-of-00002.safetensors",
+        "vision_tower.blocks.26.mlp.linear_fc2.weight": "model-00001-of-00002.safetensors",
+        "language_model.model.norm.weight": "model-00002-of-00002.safetensors",
+        "language_model.lm_head.weight": "model-00002-of-00002.safetensors",
+    }
+    for layer in range(layers):
+        file = (
+            "model-00001-of-00002.safetensors" if layer < 16 else "model-00002-of-00002.safetensors"
+        )
+        kind = "self_attn.q_proj" if (layer + 1) % 4 == 0 else "linear_attn.in_proj_qkvz"
+        weights[f"language_model.model.layers.{layer}.{kind}.weight"] = file
+    return weights
+
+
+def test_weight_files_handle_qwen35_names():
+    # docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md: layers sit under language_model.model and
+    # the vision tower's "blocks.N" must not be read as a decoder layer.
+    weights = _qwen35_weight_map(32)
+    both = ["model-00001-of-00002.safetensors", "model-00002-of-00002.safetensors"]
+    assert local_weight_files(weights, 16, 32, 32) == both
+    # Drop text layer 26, which has a vision block of the same number (Urmi's PR #8 review): if
+    # "vision_tower.blocks.26" were read as a layer, the missing text layer 26 would go unnoticed.
+    assert "vision_tower.blocks.26.mlp.linear_fc2.weight" in weights
+    missing = {
+        k: v for k, v in weights.items() if ".layers.26." not in k and ".layers.31." not in k
+    }
+    with pytest.raises(ValueError, match=r"no weights for layers \[26, 31\]"):
+        local_weight_files(missing, 0, 10, 32)
+
+
+@pytest.mark.parametrize("layers", [32, 40, 64])
+def test_installed_formula_matches_assignments_for_qwen35_layer_counts(layers):
+    # Qwen3.5-9B, 35B-A3B and 27B. The installed PipelineMixin arithmetic is the same as for Qwen2.
+    for first in range(1, layers):
+        plan = launch_plan(["m4", "second"], [first, layers - first])
+        for stage in plan.stages:
+            assert installed_range(plan.mlx_split_by_rank, stage.mlx_rank) == (
+                stage.start_layer,
+                stage.end_layer_exclusive,
+            )

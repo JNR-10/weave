@@ -47,8 +47,9 @@ tested, so that the first two-Mac session is spent running checks, not writing c
 - **Agreement is exact.** Decoding is greedy (the workload must have temperature 0). Every rank
   must generate the same token IDs, and the two-Mac tokens must equal the single-device
   reference from the same script on the same prompt. The installed Qwen2Model all-gathers the
-  final hidden state, so every rank computes the same logits. A mismatch is reported with its
-  token index; no tolerance is applied, because none has been agreed.
+  final hidden state, so every rank computes the same logits; Qwen3.5 in the same mlx-lm does
+  too (`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`). A mismatch is reported with its token
+  index; no tolerance is applied, because none has been agreed.
 - **Every layer exactly once.** `check-run` requires one record per rank, the planned Mac and
   range per rank, and a union of ranges equal to `[0, L)` with no overlap.
 - **Records are a draft format** (`weave-phase2-bring-up`, `draft-1`), outside the 2.0.0
