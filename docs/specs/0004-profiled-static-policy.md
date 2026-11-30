@@ -95,3 +95,84 @@ end_to_end  = prefill(P) + Σ_{t=1}^{G−1} decode(P + t)
   bottleneck. B3 v1 uses latency only, because the runtime serves one request at a time and P2-E
   has not shown overlap; switching objective needs its own review.
 
+### Memory
+
+- B3 trusts the candidate's `memory_feasible` verdict and never re-estimates memory.
+- The estimator (Mohit) must count KV cache only for full-attention layers, cap sliding-window KV
+  at the window, and add the fixed state of linear-attention layers. Until it does, B3 refuses a
+  model whose layer types the estimator does not model, instead of silently trusting a wrong
+  estimate.
+
+### Choice and ties
+
+The eligible candidate with the lowest predicted end-to-end latency, compared after rounding to
+whole microseconds. Ties go to fewer stages (distributing costs communication), then the larger
+smallest headroom, then the earlier candidate in the candidate file.
+
+### Frozen
+
+- B3 is chosen once per (candidate set, profile) pair, at the profile's baseline workload, and the
+  evaluation runs that one plan in every scenario.
+- A plan that later fails or runs out of memory is counted, not replaced.
+
+### Prediction check
+
+Before B3 is used as the reference, its predictions are compared with measured runs of at least two
+splits (for example `[14, 14]` and an unequal split). The prediction error is reported (this is
+Mohit's research question). If the error is larger than the gap between the best and second-best
+candidate, the report says that B3's choice is within prediction error.
+
+### Decision record and schema
+
+- The record follows spec 0002 with `policy: "profiled_static"`, the chosen plan ID, the outcome,
+  and a reason that states the predicted end-to-end time and its two runners-up. It also names the
+  profile by ID and SHA-256.
+- Team decisions on pull request #4:
+  1. The decision schema in `experiments/policies/schemas/v2/` is never edited in place, so B3's
+     fields go in a **new schema folder**.
+  2. A B3 choice rests on measured inputs while the record format fixes `simulation: true`, so the
+     new schema adds an explicit **`inputs_measured`** field.
+
+### Refusals (`ValueError` naming the field)
+
+No profile; `source`, `simulation` and ID prefix that disagree; a simulated profile with a measured
+candidate set or the other way round; a model, revision, quantization or KV precision different
+from the candidates'; a layer-type map that differs from the model's config; a device or a needed
+link missing from the profile (never guessed from another); a workload length outside the measured
+range; a profile taken under induced load, on battery or with swap; a zero, negative or non-numeric
+timing.
+
+## Testing Decisions
+
+- When code follows (spring, T20), tests drive the public policy function and the command with a
+  simulated candidate set and a `SIMULATED-` stage profile, and assert the chosen plan ID, the
+  outcome, the reason and the written record.
+- Worked examples by hand:
+  - a single Mac wins because the link is slow;
+  - a split wins because one Mac is much faster per layer;
+  - a hybrid model where counting layers equally picks a different split than counting by layer
+    type;
+  - a long prompt that changes the choice relative to a short one, through interpolation;
+  - a tie broken by stage count;
+  - summed and maximum stage time giving different choices.
+- One invalid-input table for the profile, one case per refusal, asserting the field.
+- Prior art: `tests/test_policy_memory_proportional.py` and `tests/test_policy_input.py`.
+
+## Out of Scope
+
+- Measuring anything: the profile is T16 / P2-E (Mohit, two Macs).
+- The profile reader and the policy code: they wait for T16's actual format, so this semester has
+  the spec only.
+- The adaptive policy and any re-evaluation (gates P3–P4).
+- Tensor parallelism, and device orders beyond those the generator already lists.
+
+## Plan
+
+1. **Spec:** this document.
+2. **Profile format:** Mohit confirms or changes the stage-profile fields when T16's measurement
+   format is fixed; this spec is updated to match.
+3. **Estimator support:** per-layer-type memory in the estimator (Mohit), before B3 runs on a
+   hybrid model.
+4. **Reader and policy (spring, T20):** test-first, under Urmi's account.
+5. **Prediction check and choice on real data (spring, T20):** compare predictions with two measured
+   splits, then record B3's decision.
