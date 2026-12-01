@@ -38,7 +38,7 @@ predicted gain beats the measured cost of switching.
 | **RQ2** | When is distributed inference actually useful — when should a workload use one, two, or three Macs? |
 | **RQ3** | Can the scheduler detect changing conditions and pick a better configuration without restarting the cluster? |
 
-## Status (November 30, 2026)
+## Status (December 1, 2026)
 
 Phase 1, the single-Mac bring-up, is done. Phase 2 needs a second Apple Silicon Mac, which has not
 been chosen yet (M5 Pro or M6). All two-Mac code is written and tested on Intel with fakes, and is
@@ -47,20 +47,22 @@ marked **unverified** until it runs on real hardware.
 | Area | State | Evidence |
 |---|---|---|
 | Measured single-Mac baseline (B0) | Done | Qwen2.5-7B 4-bit on Mohit's M4 MacBook Air (16 GB), run `20261025T224855Z-m4air-b0-qwen7b-v2`: median TTFT 360.4 ms, TPOT 42.0 ms, end to end 1,511.7 ms, request peak 4.14 GiB; validator PASS; full token tracing costs −0.05% |
+| Demo baseline E1: Qwen3.5-9B on one Mac | Measured | Advisor's evaluator, 3 runs on the M4 (16 GB): 11 of 12 settings ran every time; 4 users × ~4K tokens with different questions failed in all 3 (`server_unhealthy`, MLX peak ~12.05 GiB); issue #11 |
+| Demo baseline E2: Qwen3.5-27B on one Mac | Does not fit | Loaded at 14.09 GiB, then a Metal out-of-memory error on the warm-up question, before any setting; swap 3.45 → 6.36 GiB; issue #12 |
 | Planner and memory estimate | Done | 56 candidates, 15 memory-feasible on the simulated fixture (golden file); spec 0001 |
 | Static placement policies B0–B2 | Done | Schema-checked decision records; equal split `[14, 14]` is 838,336,512 B over budget, memory-proportional `[1, 27]` fits (simulated); spec 0002 |
 | Evaluation statistics | Done | Nearest-rank quantiles, SLO goodput, two-level bootstrap, BETTER / WORSE / NO_FINDING rule; spec 0003 |
 | Profiled static baseline B3 | Specified | Per-layer-type stage profile and latency model; spec 0004 |
 | Two-Mac runtime | Built, unverified | Launch view, split-aware loader, bring-up scripts; spec 0005 and `experiments/phase2/README.md` |
 | Current models and split strategy | Agreed | Qwen3.5 9B, 27B, 35B-A3B; unequal `pipeline()` works for Qwen3.5 in mlx-lm 0.32.2; spec 0006 and `docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md` |
-| Runner for the advisor's evaluator | Built, unverified | `scripts/phase2/run_evaluator.py`; spec 0007 and `docs/advisor-evaluator.md` |
+| Runner for the advisor's evaluator | Used on the M4 | `scripts/phase2/run_evaluator.py` ran E1 and E2 and recorded their failures as spec 0007 defines; `docs/advisor-evaluator.md` |
 | Interface freeze 2.0.0 (gate G0) | Waiting for Urmi's sign-off | `meetings/phase1-interface-freeze.md` |
 | Adaptive policy, reconfiguration manager | Designed | Spring 2027, gates P3–P4 |
 
 `make check` on Intel: 566 passed, 1 skipped (the M4-only test).
 
-**Next:** single-Mac baselines with the advisor's evaluator for the December 4 demo, E1
-(Qwen3.5-9B) and E2 (Qwen3.5-27B) on the M4 (Mohit); then the second Mac and gates P2-A to P2-E.
+**Next:** the December 4 demo, with the E1 table and the E2 outcome on the results slide (#13);
+then the second Mac and gates P2-A to P2-E.
 
 ## Components
 
@@ -131,7 +133,7 @@ results/         run output (gitignored; evidence zips go to the team Drive)
 | [0004](docs/specs/0004-profiled-static-policy.md) | Profiled static baseline B3 | Accepted design; code waits for the stage-profile format |
 | [0005](docs/specs/0005-two-mac-bring-up.md) | Two-Mac bring-up tooling | Implemented; unverified on Apple Silicon |
 | [0006](docs/specs/0006-model-refresh-and-split-strategy.md) | Current models, split strategy, demo baselines | Accepted (Qwen3.5 set) |
-| [0007](docs/specs/0007-evaluator-runner.md) | Runner for the advisor's evaluator | Implemented; unverified on Apple Silicon |
+| [0007](docs/specs/0007-evaluator-runner.md) | Runner for the advisor's evaluator | Implemented; ran on the M4 for E1 and E2 |
 
 ## Development
 
@@ -148,7 +150,7 @@ Coding agents start from [AGENTS.md](AGENTS.md); measured runs follow
 
 | Milestone | Goal | Status |
 |---|---|---|
-| **M1** | Reproduce the state of the art: MLX distributed, RING/JACCL, exo, one/two/three Macs | Single-Mac baseline done; two-Mac runs wait for the second Mac |
+| **M1** | Reproduce the state of the art: MLX distributed, RING/JACCL, exo, one/two/three Macs | Single-Mac baselines done (Qwen2.5-7B; Qwen3.5-9B and -27B); two-Mac runs wait for the second Mac |
 | **M2** | Profiling and measurement: free memory, stage time, network, KV estimates | Parameter-byte profile done; stage, link and KV calibration in gate P2-E |
 | **M3** | Static placement: equal, memory-proportional and profiled splits under memory limits | B0–B2 done on simulated input; B3 specified |
 | **M4** | Runtime/workload-aware scheduler, re-evaluated at safe boundaries | Designed; Spring 2027 (P3–P4) |
