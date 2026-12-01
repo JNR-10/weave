@@ -70,7 +70,10 @@ One JSON file per profiling session, measured on the real Macs with the locked m
   - `prefill_ms_per_layer` at **at least two prompt lengths** (for example 1024 and 4096 tokens), so
     the reader can fit time as a function of length instead of assuming one length fits all;
   - `decode_ms_per_layer` at **at least two context lengths**, because full-attention decode slows
-    as the context grows and linear attention does not;
+    as the context grows and linear attention does not. They must span every context the workload
+    reaches, from the prompt length to prompt plus output: for 4096-token prompts and 128 output
+    tokens, at least 4096 and 4223. Otherwise the last decode steps fall outside the measured range
+    and are refused;
   - each value as a median with its sample count and its p95, so the spread is visible.
 - **Per connected device pair** (ordered, with backend): the time for one boundary hand-off of the
   hidden state at prefill size (prompt tokens × hidden size × bytes per value) and at decode size
@@ -152,7 +155,8 @@ smallest headroom, then the earlier candidate in the candidate file.
 ### Prediction check
 
 Before B3 is used as the reference, its predictions are compared with measured runs of at least two
-splits (the equal split, for example `[14, 14]` for a 28-layer model, and an unequal split). The prediction error is reported (this is
+splits (the equal split, for example `[16, 16]` for the 32-layer Qwen3.5-9B, and an unequal
+split). The prediction error is reported (this is
 Mohit's research question). If the error is larger than the gap between the best and second-best
 candidate, the report says that B3's choice is within prediction error.
 
