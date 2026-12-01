@@ -1,6 +1,8 @@
 # Spec 0004: Frozen profiled static placement (baseline B3)
 
-- **Status:** draft for review. Spec only: no code until Mohit's T16 measurement format exists
+- **Status:** accepted as the B3 design (pull request #6, reviewed by Mohit and Jainil). Spec only:
+  no code until Mohit's T16 measurement format exists, and the stage-profile fields are confirmed
+  then
 - **Owner:** Urmi (placement policies; schedule task T18, spec half). The stage profile is a
   proposal for Mohit (T16, gate P2-E)
 - **Branch:** `docs/urmi-b3-spec`
@@ -57,8 +59,14 @@ One JSON file per profiling session, measured on the real Macs with the locked m
 - **Conditions:** the cluster (chips, RAM, GPU wired limit), backend and link, macOS and library
   versions, power state, thermal state at start and end, and swap at start and end. A profile taken
   under induced load, on battery, or with swap in use is refused.
-- **Per device and per layer type** (`full_attention`, `linear_attention`, `sliding_attention`,
-  `moe`, as the model's `config.json` declares them):
+- **Per device and per layer type.** A layer's type has two parts:
+  - its attention kind: `full_attention`, `linear_attention` or `sliding_attention`;
+  - its feed-forward kind: `dense` or `moe`.
+
+  For example, every layer of Qwen3.5-35B-A3B is MoE, and 30 of its 40 layers use linear
+  attention, so it has two types: `linear_attention`+`moe` and `full_attention`+`moe`. Times are
+  attributed to logical stages (device and layer range) and then rolled up by type. Each type
+  records:
   - `prefill_ms_per_layer` at **at least two prompt lengths** (for example 1024 and 4096 tokens), so
     the reader can fit time as a function of length instead of assuming one length fits all;
   - `decode_ms_per_layer` at **at least two context lengths**, because full-attention decode slows
@@ -66,22 +74,38 @@ One JSON file per profiling session, measured on the real Macs with the locked m
   - each value as a median with its sample count and its p95, so the spread is visible.
 - **Per connected device pair** (ordered, with backend): the time for one boundary hand-off of the
   hidden state at prefill size (prompt tokens × hidden size × bytes per value) and at decode size
-  (one token), each as median, p95 and sample count.
+  (one token), each as median, p95 and sample count, with the payload in bytes, so no reader has
+  to guess the data type.
 - **Per device group:** any collective the model's forward pass ends with (for example an
   all-gather of the hidden state), at prefill and decode size, **measured, not assumed**. The Qwen2
-  behaviour seen on the M4 is checked again for each new model.
-- **Layer-type map:** the per-layer type list read from the locked `config.json`, so the profile and
-  the model agree on which layer is which.
+  behaviour seen on the M4 is checked again for each new model. For Qwen3.5 in the locked mlx-lm
+  0.32.2, reading the code shows the same all-gather
+  (`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`).
+- **Per device, the work outside the layers:** the embedding lookup, the final norm and the output
+  head, at prefill and decode size. After the all-gather, **every** Mac runs the final norm and the
+  output head on the full hidden state. This is not small: Qwen3.5's head has a 248,320-token
+  vocabulary, about one tenth of the 9B model's weights.
+- **Layer-type map:** the per-layer type list read from the locked `config.json`, checked against
+  how the installed mlx-lm actually builds the model. For Qwen3.5, mlx-lm 0.32.2 ignores
+  `layer_types` and uses `full_attention_interval` instead (same note). A disagreement is refused.
+- The stage profile is a new measurement file. It is not the Phase 1 parameter profile
+  (`weave.profiler.model_profile`, weights only), and it does not reuse that profile's IDs.
 
 ### Prediction at concurrency 1
 
 For a candidate with stages `s` on devices `d(s)`, layers `l` in each stage, and boundaries `b`:
 
 ```
-prefill(P)  = Σ_s Σ_{l in s} prefill_ms[d(s), type(l), P]  + Σ_b prefill_transfer_ms[b, P] + prefill_collective_ms
-decode(C)   = Σ_s Σ_{l in s} decode_ms[d(s), type(l), C]   + Σ_b decode_transfer_ms[b]    + decode_collective_ms
+prefill(P)  = Σ_s Σ_{l in s} prefill_ms[d(s), type(l), P]  + Σ_b prefill_transfer_ms[b, P] + prefill_collective_ms + prefill_outside_ms[P]
+decode(C)   = Σ_s Σ_{l in s} decode_ms[d(s), type(l), C]   + Σ_b decode_transfer_ms[b]    + decode_collective_ms + decode_outside_ms
 end_to_end  = prefill(P) + Σ_{t=1}^{G−1} decode(P + t)
 ```
+
+- `*_outside_ms` is the work outside the layers. The embedding lookup runs once, on the Mac with
+  the first layers. The final norm and the output head run on every Mac at the same time, so they
+  count once, at the time measured on the Mac with the first layers: that Mac needs the new token
+  before it can start the next step. A single-device candidate has the same term, measured on that
+  device.
 
 - `P` is the prompt length and `G` the number of generated tokens of the profile's declared
   workload. Values between measured lengths are interpolated linearly, and values outside them are
@@ -92,16 +116,26 @@ end_to_end  = prefill(P) + Σ_{t=1}^{G−1} decode(P + t)
   same measured footing, so "do not distribute" can win (RQ2).
 - **Throughput objective (defined, not used in v1):** with several requests in flight and an
   actually overlapped pipeline, the slowest stage including its outgoing transfer is the
-  bottleneck. B3 v1 uses latency only, because the runtime serves one request at a time and P2-E
+  bottleneck. B3 v1 uses latency only, because our runtime serves one request at a time and P2-E
   has not shown overlap; switching objective needs its own review.
+- `mlx_lm.server`, which spec 0006 uses for baselines, does batch requests that arrive together. So
+  B3 is chosen at concurrency 1, but measured at 1, 2 and 4 like every arm (spec 0003). If B3's
+  choice is worse at higher concurrency, the report says so; it is not re-chosen.
 
 ### Memory
 
 - B3 trusts the candidate's `memory_feasible` verdict and never re-estimates memory.
-- The estimator (Mohit) must count KV cache only for full-attention layers, cap sliding-window KV
-  at the window, and add the fixed state of linear-attention layers. Until it does, B3 refuses a
-  model whose layer types the estimator does not model, instead of silently trusting a wrong
-  estimate.
+- The estimator (Mohit) must:
+  - count KV cache only for full-attention layers;
+  - cap sliding-window KV at the window;
+  - add the fixed state of linear-attention layers;
+  - charge the embedding table and the output head to **every** stage, because each pipeline stage
+    keeps both (about 1.07 GiB per stage for Qwen3.5-9B; sizes in the research note above);
+  - count **all** experts of an MoE layer in memory. Only a few experts run per token, which saves
+    time, not memory: every expert's weights stay loaded.
+
+  Until it does, B3 refuses a model whose layer types the estimator does not model, instead of
+  silently trusting a wrong estimate.
 
 ### Choice and ties
 
@@ -118,7 +152,7 @@ smallest headroom, then the earlier candidate in the candidate file.
 ### Prediction check
 
 Before B3 is used as the reference, its predictions are compared with measured runs of at least two
-splits (for example `[14, 14]` and an unequal split). The prediction error is reported (this is
+splits (the equal split, for example `[14, 14]` for a 28-layer model, and an unequal split). The prediction error is reported (this is
 Mohit's research question). If the error is larger than the gap between the best and second-best
 candidate, the report says that B3's choice is within prediction error.
 
