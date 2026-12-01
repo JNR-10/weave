@@ -175,12 +175,11 @@ Each item gives what happens and what we do about it.
    tokens. There is a second problem. When thinking is on, `mlx_lm.server` sends the thinking text
    in a field called `reasoning`, but the evaluator only looks for one called `reasoning_content`.
    So the evaluator would probably count the whole thinking phase as "waiting for the first word"
-   and report a far worse TTFT than the truth. **Do:**
-   - turn thinking **off** on the server with `--chat-template-args '{"enable_thinking":false}'`;
+   and report a far worse TTFT than the truth. **Decided for the demo: thinking off.** We'll look
+   at thinking on later, as its own clearly labelled test. **Do:**
+   - turn thinking off on the server with `--chat-template-args '{"enable_thinking":false}'`;
    - run the evaluator without `--enable-thinking` (its default also asks for thinking off);
    - use the same setting for every system we compare.
-
-   This is the team's call (see open items). Our recommendation is off.
 4. **Each setting runs only once.** One slow moment changes the result. **Do:** run the whole
    evaluator three times, with a fresh server each time.
 5. **`same` rows can look faster than reality.** The question text for a given length is identical
@@ -193,8 +192,8 @@ Each item gives what happens and what we do about it.
    than Qwen's, so "4,096 tokens" may really be a few hundred more or fewer for our model. The
    output file does not save the exact count. **Do:** report the settings by name ("about 4,096
    tokens"), not as exact counts.
-7. **Peak memory shows "N/A".** **Do:** measure memory separately and say how it was measured.
-   How exactly is still open (see open items).
+7. **Peak memory shows "N/A".** **Do:** measure it ourselves, as described in "How we measure
+   memory" below.
 8. **Failures are easy to miss.** Failed requests are left out of the averages; only
    `success_count` shows them. If every request in a setting fails, that setting **has no row at
    all**. **Do:** check that all 12 rows are there, compare `success_count` with
@@ -210,6 +209,38 @@ Each item gives what happens and what we do about it.
 12. **The M4 Air has no fan.** It slows itself down when hot, which makes later settings look
     worse. **Do:** let it cool between runs, and note the thermal state (`pmset -g therm`) before
     and after.
+
+## How we measure memory
+
+The evaluator can't measure memory with `mlx_lm.server`, so we do it ourselves, in the way that
+matches the rest of the project:
+
+- **What:** MLX's own count of the memory it holds for the model, its working space and the KV
+  cache (`mx.get_peak_memory`). Our Phase 1 runs record the same number, and our memory estimator
+  predicts it, so measured and predicted memory can be compared directly.
+- **Where:** inside the server. A small launcher starts the stock `mlx_lm.server` unchanged and
+  only adds a way to read and reset that count.
+- **When:** separately for loading the model, for the warm-up, and for each of the 12 settings. The
+  count is read and reset each time the evaluator starts a new setting, so every setting gets its
+  own peak. This fills the evaluator's empty `peak_mem` column.
+- **Plus the whole Mac:** swap in use before and after each run (`sysctl vm.swapusage`), and the GPU
+  memory limit. Swap growing during a run means the Mac ran out of real memory and slowed down,
+  which is what E2 is expected to show.
+
+What the number includes, and what it leaves out:
+
+- It **includes** questions the server keeps in its prompt cache (up to 10 by default). Later
+  settings can therefore show more memory than earlier ones. That is how the stock server really
+  behaves, and Weave will be measured the same way.
+- It **leaves out** memory used by macOS, other apps and Python itself, and memory MLX has freed but
+  keeps ready for reuse. Phase 1 counts it the same way.
+
+Why not Activity Monitor: it gives one number for the whole process, not one per setting, and it
+mixes in freed-but-kept memory. Use it only as a rough fallback, and label it that way.
+
+A runner script that does all of this automatically (fresh server, warm-up, memory, three runs,
+Mac details, checksums) is coming in its own pull request. Use it for E1 and E2 once it's merged.
+The manual steps below show what it does.
 
 ## Step by step (for E1 and E2)
 
@@ -239,17 +270,21 @@ shasum -a 256 evaluator_main.py
 
 ```bash
 source ~/weave-evaluator/.venv/bin/activate
-python -m mlx_lm.server \
+mlx_lm.server \
   --model mlx-community/Qwen3.5-9B-MLX-4bit \
   --port 8080 \
   --chat-template-args '{"enable_thinking":false}'
 ```
 
-**4. Send one warm-up question** and don't count it. The first request after starting is slower
-for reasons unrelated to the system:
+Use `mlx_lm.server`, not `python -m mlx_lm.server`, which mlx-lm 0.32.2 calls deprecated. For the
+demo we keep all other server options at their defaults and write them down.
+
+**4. Send one warm-up question** and don't count it. The server starts answering before the model
+has finished loading (it loads in the background), so this first question also waits for the
+load. Give it time, especially for the 27B:
 
 ```bash
-curl -s http://127.0.0.1:8080/v1/chat/completions \
+curl -s --max-time 1800 http://127.0.0.1:8080/v1/chat/completions \
   -H 'Content-Type: application/json' \
   -d '{"model":"mlx-community/Qwen3.5-9B-MLX-4bit","messages":[{"role":"user","content":"Say hi."}],"max_tokens":8}'
 ```
@@ -272,7 +307,7 @@ file name each time and never overwrite a run.
 - the Mac: chip, RAM, and GPU memory limit (`sysctl iogpu.wired_limit_mb`);
 - the macOS version, Python version and `pip freeze` output;
 - the model name and the evaluator commit;
-- the thinking setting;
+- the thinking setting and every server option;
 - power (plugged in, Low Power Mode off) and the thermal state before and after;
 - anything else that was running;
 - anything that went wrong.
@@ -283,12 +318,21 @@ SHA-256 of each file.
 For **E2**, repeat with `mlx-community/Qwen3.5-27B-4bit` and a time limit, and write down exactly
 how it fails: a load error, out of memory, or heavy swapping.
 
-## Open items for the team
+## Decided so far (Nov 30, pull request #7)
 
-1. **Thinking on or off** for all speed baselines. Recommendation: off, set on the server, the same
-   for every system.
-2. **How we measure peak memory**, since the evaluator can't with `mlx_lm.server`.
-3. **Which `mlx_lm.server` options** make the strongest fair baseline, for example how many
-   requests it handles at once. Pick them once, write them down and freeze them.
-4. Whether to build a small **wrapper script** that does steps 3 to 8 automatically, so every run
-   is done the same way.
+- **Thinking off** for the demo, set on the server. Thinking on is tested later, as its own
+  labelled test.
+- **Memory** is measured as described in "How we measure memory".
+- **GPU memory limit:** keep the Mac's default and write it down.
+- **Main numbers:** the `different` rows. The `same` rows are labelled "repeated question".
+- **Server options:** defaults for the demo, all written down.
+- **TPOT on slides:** Urmi decides which definition to use.
+
+## Still open
+
+- **Tuning the baseline (after the demo):** `mlx_lm.server` has a few options that change speed
+  without changing answers. Examples are how many questions it works on at once
+  (`--decode-concurrency`, `--prompt-concurrency`) and how big a piece of the question it reads in
+  one step (`--prefill-step-size`). We try them once, keep the best for stock mlx-lm, write them
+  down, and use the same ones for Weave. KV-cache quantization (`--kv-bits`) is not tuning: it
+  changes answers, so it would be a different test (spec 0003).

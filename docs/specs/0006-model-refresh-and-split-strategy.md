@@ -106,6 +106,7 @@ time(stage)   = measured time per layer type on that Mac, added up
   `.venv` does not change.
 - Raw output goes to the team Drive, not the repository. These runs are exploratory and outside
   the Phase 1 evidence contract.
+- **Plain-language guide, exact commands and known pitfalls:** `docs/advisor-evaluator.md`.
 
 ### 5. Experiments
 
@@ -189,6 +190,25 @@ Slide details are worked out while building the deck.
 3. Mohit runs E1 and E2 on his M4 Air before the demo: does that work for him?
 4. Do we hold the model-specific parts of Phase 2 (loader assumptions, evaluation plan model ID,
    B3 per-layer timing) until the model is chosen?
+
+**Answers (Jainil, Nov 30, on pull request #7):**
+
+1. **Yes,** the Qwen3.5 set. Gemma 4 stays optional and comes later: the locked mlx-lm 0.32.2
+   cannot pipeline-split it (`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`).
+2. **Yes,** for every speed table. Research claims ("Weave beats B3") still use spec 0003's method.
+3. **Yes.** Mohit confirms on the pull request.
+4. **Yes, hold until after the demo.** Then, in order: a new model lock (Mohit, on the M4), the
+   per-layer-type memory estimator (Mohit), and updates to B3 (spec 0004) and the evaluation plan's
+   model list (Urmi). The loader needs no code change, only the new lock.
+
+**Demo run settings (same answers):**
+
+- Thinking **off** for the demo, set on the server. Thinking on is explored later as its own,
+  labelled arm.
+- The Mac's default GPU memory limit is kept and recorded.
+- The `different` rows are the main numbers. The `same` rows are labelled "repeated question".
+- `mlx_lm.server` runs with its default options for the demo, all recorded. Tuning comes after.
+- Urmi decides which TPOT definition the slides use.
 
 ## After Friday
 
