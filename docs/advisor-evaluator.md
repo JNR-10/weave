@@ -238,9 +238,7 @@ What the number includes, and what it leaves out:
 Why not Activity Monitor: it gives one number for the whole process, not one per setting, and it
 mixes in freed-but-kept memory. Use it only as a rough fallback, and label it that way.
 
-A runner script that does all of this automatically (fresh server, warm-up, memory, three runs,
-Mac details, checksums) is coming in its own pull request. Use it for E1 and E2 once it's merged.
-The manual steps below show what it does.
+The runner script below does all of this automatically (spec 0007).
 
 ## Step by step (for E1 and E2)
 
@@ -266,57 +264,95 @@ shasum -a 256 evaluator_main.py
 # must print f4edeb7b1ca0ebb77a93febc7cc8264f169dd2453156f907c2d23c69fb41d7c5
 ```
 
-**3. Start a fresh server** in its own terminal (one per run):
+**3. Run a session with the runner.** Use the environment's Python (the project's `.venv` has
+no `mlx_lm`), and a `--out` folder that doesn't exist yet:
 
 ```bash
 source ~/weave-evaluator/.venv/bin/activate
-mlx_lm.server \
+cd ~/weave-evaluator
+python /path/to/weave/scripts/phase2/run_evaluator.py \
   --model mlx-community/Qwen3.5-9B-MLX-4bit \
-  --port 8080 \
-  --chat-template-args '{"enable_thinking":false}'
+  --thinking off \
+  --evaluator ~/weave-evaluator/evaluator_main.py \
+  --out ~/weave-evaluator/results/e1-qwen3.5-9b-$(date +%Y%m%d-%H%M)
 ```
 
-Use `mlx_lm.server`, not `python -m mlx_lm.server`, which mlx-lm 0.32.2 calls deprecated. For the
-demo we keep all other server options at their defaults and write them down.
+Replace `/path/to/weave` with your weave checkout, on an up-to-date `main`. For each of three
+runs, the runner:
 
-**4. Send one warm-up question** and don't count it. The server starts answering before the model
-has finished loading (it loads in the background), so this first question also waits for the
-load. Give it time, especially for the 27B:
+1. starts a fresh `mlx_lm.server` with thinking off;
+2. waits until the model has really loaded;
+3. asks one warm-up question, which is not counted;
+4. runs the evaluator;
+5. records MLX memory for each setting;
+6. stops the server, then cools down for 3 minutes before the next run.
 
-```bash
-curl -s --max-time 1800 http://127.0.0.1:8080/v1/chat/completions \
-  -H 'Content-Type: application/json' \
-  -d '{"model":"mlx-community/Qwen3.5-9B-MLX-4bit","messages":[{"role":"user","content":"Say hi."}],"max_tokens":8}'
-```
+It refuses to start if:
+- the Mac is on battery, or Low Power Mode is on;
+- the port is busy;
+- the evaluator isn't the pinned file;
+- the `--out` folder already exists.
 
-**5. Run the evaluator:**
+For **E2**, use `--model mlx-community/Qwen3.5-27B-4bit` and an `e2-…` folder name. If the model
+fails to load or the server dies, the runner records why and stops, instead of freezing the Mac
+three times. A setting still running after 10 minutes is stopped (`--setting-timeout-s`).
 
-```bash
-python evaluator_main.py --action speed \
-  --model mlx-community/Qwen3.5-9B-MLX-4bit \
-  --base-url http://127.0.0.1:8080/v1 \
-  --base-url-name qwen3.5-9b-m4air-b0-run1 \
-  --output-json results/e1-run1.json
-```
+What you get in the `--out` folder:
 
-**6. Stop the server, let the Mac cool, and repeat steps 3 to 5** for `run2` and `run3`. Use a new
-file name each time and never overwrite a run.
+| File | What it is |
+| --- | --- |
+| `summary.md` | The table for the slide: median (lowest–highest) over the three runs, the main `different` rows first, plus MLX peak memory per setting and every failure |
+| `summary.json` | The same, for scripts |
+| `session.json` | Everything about the setup: Mac, macOS, packages, evaluator and script checksums, weave commit, server options |
+| `run-N/run.json` | One run: outcome, warm-up, memory marks, rows, Mac state before and after |
+| `run-N/server.log`, `run-N/evaluator.log` | What the server and the evaluator printed |
+| `run-N/evaluator.json` | The evaluator's own output, untouched |
+| `SHA256SUMS` | A checksum of every file. `shasum -a 256 -c SHA256SUMS` checks them |
 
-**7. Write down, for every run:**
+The exit code is 0 only if every run was clean. A failure is still a result: `summary.md` lists it.
 
-- the Mac: chip, RAM, and GPU memory limit (`sysctl iogpu.wired_limit_mb`);
-- the macOS version, Python version and `pip freeze` output;
-- the model name and the evaluator commit;
-- the thinking setting and every server option;
-- power (plugged in, Low Power Mode off) and the thermal state before and after;
-- anything else that was running;
-- anything that went wrong.
+**4. Upload** the whole `--out` folder to the team Drive (zip it, plus the zip's SHA-256). Raw
+output never goes into git.
 
-**8. Upload** the JSON files, the terminal output and these notes to the team Drive, with a
-SHA-256 of each file.
+### Doing it by hand (only if the runner can't be used)
 
-For **E2**, repeat with `mlx-community/Qwen3.5-27B-4bit` and a time limit, and write down exactly
-how it fails: a load error, out of memory, or heavy swapping.
+This gives no per-setting memory. Say so wherever the numbers are shown.
+
+1. **Start a fresh server**, in its own terminal, one per run. Use `mlx_lm.server`, not
+   `python -m mlx_lm.server`, which mlx-lm 0.32.2 calls deprecated:
+
+   ```bash
+   mlx_lm.server --model mlx-community/Qwen3.5-9B-MLX-4bit --port 8080 \
+     --chat-template-args '{"enable_thinking":false}'
+   ```
+
+2. **Send one warm-up question.** The server answers before the model has finished loading (it
+   loads in the background), so this first question also waits for the load:
+
+   ```bash
+   curl -s --max-time 1800 http://127.0.0.1:8080/v1/chat/completions \
+     -H 'Content-Type: application/json' \
+     -d '{"model":"mlx-community/Qwen3.5-9B-MLX-4bit","messages":[{"role":"user","content":"Say hi."}],"max_tokens":8}'
+   ```
+
+3. **Run the evaluator:**
+
+   ```bash
+   python evaluator_main.py --action speed --model mlx-community/Qwen3.5-9B-MLX-4bit \
+     --base-url http://127.0.0.1:8080/v1 --base-url-name qwen3.5-9b-m4air-b0-run1 \
+     --output-json results/e1-run1.json
+   ```
+
+4. **Stop the server, let the Mac cool, and repeat** for `run2` and `run3`. Never overwrite a run.
+5. **Write down, for every run:**
+   - the Mac: chip, RAM, and GPU memory limit (`sysctl iogpu.wired_limit_mb`);
+   - the macOS version, Python version and `pip freeze`;
+   - the model name and the evaluator commit;
+   - the thinking setting and every server option;
+   - power and the thermal state (`pmset -g therm`) before and after;
+   - anything else running, and anything that went wrong.
+
+   Then upload everything to the Drive, with a SHA-256 of each file.
 
 ## Decided so far (Nov 30, pull request #7)
 
