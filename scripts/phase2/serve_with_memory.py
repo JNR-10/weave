@@ -1,16 +1,21 @@
 """Start the stock mlx_lm.server unchanged, plus MLX memory marks (spec 0007).
 
+UNVERIFIED on Apple Silicon: tested only with a fake mx and a fake server (no MLX on Intel or CI).
+
     python serve_with_memory.py --marks-dir DIR -- <mlx_lm.server arguments>
 
 The server code is not changed. Two things are added around it:
 
 - when the model finishes loading, a "load" mark records MLX's peak memory for the load;
-- on SIGUSR1, a mark named in DIR/request.json records the peak since the previous mark.
+- a control port on 127.0.0.1 (its number in DIR/control.json) takes one JSON line,
+  {"seq": n, "label": "..."}, records a mark with the peak since the previous mark, and answers
+  with that mark. A thread waits on the port, so a mark is taken at once, however busy the
+  server's own threads are.
 
 Every mark then resets MLX's peak, so each mark is the peak of one segment (load, warm-up, one
 evaluator setting). Marks go to DIR/marks.jsonl, one JSON object per line. The peak is MLX's own
-count, `mx.get_peak_memory`, the same number Phase 1 records. Imports MLX only inside main(), so
-the file imports on Intel.
+count, `mx.get_peak_memory`, the same number Phase 1 records. MLX is imported only inside main(),
+so the file imports on Intel.
 """
 
 import argparse
@@ -18,27 +23,34 @@ import functools
 import json
 import os
 import platform
-import signal
+import socket
 import sys
 import threading
 import time
 from pathlib import Path
+from typing import Any
 
 MARKS_FILE = "marks.jsonl"
-REQUEST_FILE = "request.json"
+CONTROL_FILE = "control.json"
 DEVICE_FILE = "device.json"
 
 
-class MarkBook:
-    """Writes memory marks for one server process."""
+def write_new(path: Path, data: Any) -> None:
+    """Write once: a file that already exists is never overwritten."""
+    with Path(path).open("x", encoding="utf-8") as f:
+        f.write(json.dumps(data, indent=2) + "\n")
 
-    def __init__(self, marks_dir: Path, mx):
-        self.path = Path(marks_dir) / MARKS_FILE
-        self.request_path = Path(marks_dir) / REQUEST_FILE
+
+class MarkBook:
+    """Writes memory marks for one server process. `mx` is mlx.core (or a test double)."""
+
+    def __init__(self, marks_dir: Path, mx: Any):
+        self.marks_dir = Path(marks_dir)
+        self.path = self.marks_dir / MARKS_FILE
         self.mx = mx
         self._lock = threading.Lock()
 
-    def record(self, seq: int, label: str, **extra) -> dict:
+    def record(self, seq: int, label: str, **extra: Any) -> dict:
         with self._lock:
             mark = {
                 "seq": seq,
@@ -56,16 +68,44 @@ class MarkBook:
                 os.fsync(f.fileno())
         return mark
 
-    def on_signal(self, signum, frame) -> None:
-        """SIGUSR1 handler: record the mark the runner asked for in request.json."""
-        try:
-            request = json.loads(self.request_path.read_text(encoding="utf-8"))
-            self.record(int(request["seq"]), str(request["label"]))
-        except Exception as error:  # a bad request must never take the server down
-            self.record(-1, "unreadable_request", error=repr(error))
+    def serve_requests(self) -> int:
+        """Open the control port in a background thread; returns its number."""
+        listener = socket.create_server(("127.0.0.1", 0))
+        port = listener.getsockname()[1]
+
+        def answer(conn: socket.socket) -> None:
+            with conn, conn.makefile("rwb") as stream:
+                try:
+                    request = json.loads(stream.readline())
+                    reply = self.record(int(request["seq"]), str(request["label"]))
+                except Exception as error:  # a bad request must never take the server down
+                    reply = {"error": repr(error)}
+                stream.write((json.dumps(reply) + "\n").encode())
+                stream.flush()
+
+        def serve() -> None:
+            while True:
+                conn, _ = listener.accept()
+                answer(conn)
+
+        threading.Thread(target=serve, name="weave-memory-marks", daemon=True).start()
+        write_new(self.marks_dir / CONTROL_FILE, {"port": port, "pid": os.getpid()})
+        return port
 
 
-def watch_load(provider_cls, book: MarkBook) -> None:
+def request_mark(marks_dir: Path, seq: int, label: str, wait_s: float = 15.0) -> dict | None:
+    """Ask the server's launcher for a mark; None if no launcher answers."""
+    try:
+        port = json.loads((Path(marks_dir) / CONTROL_FILE).read_text(encoding="utf-8"))["port"]
+        with socket.create_connection(("127.0.0.1", port), timeout=wait_s) as conn:
+            conn.sendall((json.dumps({"seq": seq, "label": label}) + "\n").encode())
+            reply = json.loads(conn.makefile("rb").readline())
+    except (OSError, ValueError, KeyError):
+        return None
+    return None if "error" in reply else reply
+
+
+def watch_load(provider_cls: type, book: MarkBook) -> None:
     """Record a "load" mark when the server's default model finishes loading."""
     original = provider_cls.load_default
 
@@ -113,15 +153,15 @@ def main(argv: list[str] | None = None) -> None:
 
     book = MarkBook(args.marks_dir, mx)
     device = {
-        "device_info": {k: v for k, v in mx.device_info().items()},
-        "mlx_version": getattr(mx, "__version__", None),
+        "device_info": dict(mx.device_info()),
+        "mlx_version": getattr(mx, "__version__", None) or _package_version("mlx"),
         "mlx_lm_version": _package_version("mlx-lm"),
         "python_version": platform.python_version(),
         "server_args": server_args,
     }
-    (args.marks_dir / DEVICE_FILE).write_text(json.dumps(device, indent=2), encoding="utf-8")
+    write_new(args.marks_dir / DEVICE_FILE, device)
     watch_load(server.ModelProvider, book)
-    signal.signal(signal.SIGUSR1, book.on_signal)
+    book.serve_requests()
     sys.argv = ["mlx_lm.server", *server_args]
     server.main()
 

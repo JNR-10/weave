@@ -1,7 +1,10 @@
-"""Run the advisor's evaluator against a fresh stock mlx_lm.server, the same way every time.
+"""Run the advisor's evaluator against fresh stock mlx_lm.server runs, the same way every time.
 
-Spec 0007. Standard library only: it runs in the separate evaluator environment
-(docs/advisor-evaluator.md), not in the project's locked .venv.
+UNVERIFIED on Apple Silicon: tested on Intel with a fake server, and once with the real pinned
+evaluator against that fake server. Mohit's first E1 run is the real check.
+
+Spec 0007. Standard library only: run it with the separate evaluator environment's Python
+(docs/advisor-evaluator.md), not the project's locked .venv.
 """
 
 import argparse
@@ -21,12 +24,14 @@ import threading
 import time
 import urllib.error
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
 MIB = 2**20
 HERE = Path(__file__).resolve().parent
+DEFAULT_LAUNCHER = HERE / "serve_with_memory.py"
 
 # The advisor's evaluator, lkk688/mlx-lab src/evaluator_main.py, used unchanged (spec 0006).
 EVALUATOR_COMMIT = "77387b793fd2229c23543b3ff8a669c35a5e1e7c"
@@ -36,6 +41,22 @@ EVALUATOR_SHA256 = "f4edeb7b1ca0ebb77a93febc7cc8264f169dd2453156f907c2d23c69fb41
 RUNNER_SETS = ("--model", "--host", "--port", "--chat-template-args")
 # A real mlx_lm.server option that happens to be a prefix of one the runner sets.
 REAL_PREFIX_OPTIONS = ("--chat-template",)
+MLX_LM_PROBE = "import mlx_lm; print('ok')"
+HEALTH_EVERY_S = 2.0
+
+# A read-only command's output, or None where it does not exist or fails (a system boundary).
+Commands = Callable[[list[str]], str | None]
+
+
+def _load_mark_protocol():
+    spec = importlib.util.spec_from_file_location("serve_with_memory", DEFAULT_LAUNCHER)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+# The launcher's side of the memory marks: read_marks, request_mark.
+mark_protocol = _load_mark_protocol()
 
 
 class Refused(Exception):
@@ -56,12 +77,17 @@ class Config:
     server_args: tuple[str, ...] = ()
     load_timeout_s: float = 1800.0
     setting_timeout_s: float = 600.0
+    finish_grace_s: float = 300.0
     cooldown_s: float = 180.0
     allow_unfit_power: bool = False
     continue_after_failure: bool = False
+    # Set only by tests, which use a fake evaluator and a fake server; the command line cannot.
     evaluator_sha256: str = EVALUATOR_SHA256
-    launcher: Path = field(default=HERE / "serve_with_memory.py")
+    launcher: Path = field(default=DEFAULT_LAUNCHER)
     python: str = sys.executable
+
+
+# --- Mac state ----------------------------------------------------------------------------------
 
 
 def parse_swap_used_bytes(text: str) -> int | None:
@@ -95,13 +121,43 @@ def parse_vm_stat(text: str) -> dict[str, int]:
     return counters
 
 
-def run_command(args: list[str]) -> str | None:
-    """Output of a read-only macOS command, or None where it does not exist or fails."""
+MAC_STATE = {
+    "power": ["pmset", "-g", "batt"],
+    "power_settings": ["pmset", "-g"],
+    "thermal": ["pmset", "-g", "therm"],
+    "swap": ["sysctl", "-n", "vm.swapusage"],
+    "vm_stat": ["vm_stat"],
+    "gpu_wired_limit_mb": ["sysctl", "-n", "iogpu.wired_limit_mb"],
+    "processes": ["ps", "-Ao", "pid,pcpu,pmem,rss,comm"],
+}
+MAC_FIXED = {
+    "memory_bytes": ["sysctl", "-n", "hw.memsize"],
+    "chip": ["sysctl", "-n", "machdep.cpu.brand_string"],
+    "macos": ["sw_vers"],
+}
+
+
+def mac_state(commands: Commands) -> dict:
+    raw = {name: commands(args) for name, args in MAC_STATE.items()}
+    return {
+        "raw": raw,
+        "on_ac_power": parse_on_ac_power(raw["power"] or ""),
+        "low_power_mode": parse_low_power_mode(raw["power_settings"] or ""),
+        "swap_used_bytes": parse_swap_used_bytes(raw["swap"] or ""),
+        "vm_stat": parse_vm_stat(raw["vm_stat"] or ""),
+    }
+
+
+def run_command(args: list[str], timeout_s: float = 20.0) -> str | None:
+    """Output of a read-only command, or None where it does not exist or fails."""
     try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=20, check=False)
+        done = subprocess.run(args, capture_output=True, text=True, timeout=timeout_s, check=False)
     except (OSError, subprocess.TimeoutExpired):
         return None
     return done.stdout if done.returncode == 0 else None
+
+
+# --- Refusals before anything starts --------------------------------------------------------------
 
 
 def sha256_file(path: Path) -> str:
@@ -118,6 +174,11 @@ def port_in_use(port: int) -> bool:
         return s.connect_ex(("127.0.0.1", port)) == 0
 
 
+def git_status(commands: Commands) -> str | None:
+    """`git status --porcelain` of the weave checkout; None outside a checkout."""
+    return commands(["git", "-C", str(HERE), "status", "--porcelain"])
+
+
 def refuse_runner_options(server_args: tuple[str, ...]) -> None:
     for token in server_args:
         name = token.split("=", 1)[0]
@@ -130,29 +191,38 @@ def refuse_runner_options(server_args: tuple[str, ...]) -> None:
             )
 
 
-def preflight(cfg: Config, run_command) -> None:
+def preflight(cfg: Config, commands: Commands) -> None:
     """Every reason not to start, checked before anything runs or is written."""
     refuse_runner_options(cfg.server_args)
     if cfg.out.exists():
         raise Refused(f"{cfg.out} already exists; every session writes a new folder")
     if not cfg.allow_unfit_power:
-        if parse_on_ac_power(run_command(["pmset", "-g", "batt"]) or "") is False:
+        if parse_on_ac_power(commands(["pmset", "-g", "batt"]) or "") is False:
             raise Refused(
                 "the Mac is on battery; plug it in (or --allow-unfit-power for a dry run)"
             )
-        if parse_low_power_mode(run_command(["pmset", "-g"]) or ""):
+        if parse_low_power_mode(commands(["pmset", "-g"]) or ""):
             raise Refused("Low Power Mode is on; turn it off (or --allow-unfit-power)")
+    if git_status(commands):
+        raise Refused(
+            "the weave checkout has uncommitted changes; a run starts from a clean commit "
+            "(AGENTS.md). Commit or stash them first"
+        )
     if port_in_use(cfg.port):
         raise Refused(f"port {cfg.port} is already in use; stop that server first")
+    if (commands([cfg.python, "-c", MLX_LM_PROBE]) or "").strip() != "ok":
+        raise Refused(
+            f"mlx_lm does not import in {cfg.python}; run this with the evaluator environment's "
+            "Python (docs/advisor-evaluator.md)"
+        )
     if sha256_file(cfg.evaluator) != cfg.evaluator_sha256:
         raise Refused(
             f"{cfg.evaluator} is not the pinned evaluator (lkk688/mlx-lab {EVALUATOR_COMMIT}, "
             f"SHA-256 {cfg.evaluator_sha256}); download it as docs/advisor-evaluator.md says"
         )
-    if cfg.launcher == HERE / "serve_with_memory.py" and importlib.util.find_spec("mlx_lm") is None:
-        raise Refused(
-            "mlx_lm is not installed here; run this with the evaluator environment's Python"
-        )
+
+
+# --- Command line -------------------------------------------------------------------------------
 
 
 def _int_list(text: str) -> tuple[int, ...]:
@@ -165,7 +235,8 @@ def _int_list(text: str) -> tuple[int, ...]:
 def parse_args(argv: list[str]) -> Config:
     split = argv.index("--") if "--" in argv else len(argv)
     parser = argparse.ArgumentParser(
-        description="Run the advisor's evaluator against fresh stock mlx_lm.server runs (spec 0007)."
+        description="Run the advisor's evaluator against fresh stock mlx_lm.server runs "
+        "(spec 0007). Extra mlx_lm.server options go after --."
     )
     parser.add_argument("--model", required=True, help="the same name the server loads")
     parser.add_argument("--thinking", required=True, choices=["off", "on"])
@@ -178,6 +249,12 @@ def parse_args(argv: list[str]) -> Config:
     parser.add_argument("--max-output-tokens", type=int, default=128)
     parser.add_argument("--load-timeout-s", type=float, default=1800.0)
     parser.add_argument("--setting-timeout-s", type=float, default=600.0)
+    parser.add_argument(
+        "--finish-grace-s",
+        type=float,
+        default=300.0,
+        help="after a server failure, how long the evaluator gets to finish and write its rows",
+    )
     parser.add_argument("--cooldown-s", type=float, default=180.0)
     parser.add_argument("--allow-unfit-power", action="store_true")
     parser.add_argument("--continue-after-failure", action="store_true")
@@ -197,13 +274,14 @@ def parse_args(argv: list[str]) -> Config:
         server_args=tuple(argv[split + 1 :]),
         load_timeout_s=args.load_timeout_s,
         setting_timeout_s=args.setting_timeout_s,
+        finish_grace_s=args.finish_grace_s,
         cooldown_s=args.cooldown_s,
         allow_unfit_power=args.allow_unfit_power,
         continue_after_failure=args.continue_after_failure,
     )
 
 
-def main(argv: list[str] | None = None, run_command=run_command) -> int:
+def main(argv: list[str] | None = None, run_command: Commands = run_command) -> int:
     cfg = parse_args(sys.argv[1:] if argv is None else argv)
     try:
         preflight(cfg, run_command)
@@ -218,32 +296,14 @@ def main(argv: list[str] | None = None, run_command=run_command) -> int:
 SETTING_LINE = re.compile(r"Running batch_size=(\d+), prefill=(\d+), prompt=(same|different)\.\.\.")
 METRICS = ("mean_ttft_ms", "mean_tpot_ms", "pp_tps", "tg_tps", "e2e_latency_sec", "throughput")
 # Outcomes after which the next run would only repeat the same failure (or freeze the Mac again).
-STOPPING = {"load_failed", "load_timeout", "server_exited", "warmup_failed", "server_died"}
-MAC_STATE = {
-    "power": ["pmset", "-g", "batt"],
-    "power_settings": ["pmset", "-g"],
-    "thermal": ["pmset", "-g", "therm"],
-    "swap": ["sysctl", "-n", "vm.swapusage"],
-    "vm_stat": ["vm_stat"],
-    "gpu_wired_limit_mb": ["sysctl", "-n", "iogpu.wired_limit_mb"],
+STOPPING = {
+    "load_failed",
+    "load_timeout",
+    "server_exited",
+    "warmup_failed",
+    "server_died",
+    "server_unhealthy",
 }
-MAC_FIXED = {
-    "memory_bytes": ["sysctl", "-n", "hw.memsize"],
-    "chip": ["sysctl", "-n", "machdep.cpu.brand_string"],
-    "macos": ["sw_vers"],
-}
-
-
-def _launcher_module():
-    spec = importlib.util.spec_from_file_location(
-        "serve_with_memory", HERE / "serve_with_memory.py"
-    )
-    module = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(module)
-    return module
-
-
-marks = _launcher_module()
 
 
 def setting_key(batch: int, prefill: int, prompt_type: str) -> str:
@@ -264,7 +324,7 @@ def utc_now() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
-def write_new(path: Path, data) -> None:
+def write_new(path: Path, data: str | dict) -> None:
     """Write once: a file that already exists is never overwritten."""
     text = data if isinstance(data, str) else json.dumps(data, indent=2) + "\n"
     with Path(path).open("x", encoding="utf-8") as f:
@@ -275,32 +335,28 @@ def say(message: str) -> None:
     print(f"[runner {time.strftime('%H:%M:%S')}] {message}", flush=True)
 
 
-def mac_state(run_command) -> dict:
-    raw = {name: run_command(args) for name, args in MAC_STATE.items()}
-    return {
-        "raw": raw,
-        "on_ac_power": parse_on_ac_power(raw["power"] or ""),
-        "low_power_mode": parse_low_power_mode(raw["power_settings"] or ""),
-        "swap_used_bytes": parse_swap_used_bytes(raw["swap"] or ""),
-        "vm_stat": parse_vm_stat(raw["vm_stat"] or ""),
-    }
-
-
-def _output(args: list[str]) -> str | None:
-    try:
-        done = subprocess.run(args, capture_output=True, text=True, timeout=120, check=False)
-    except (OSError, subprocess.TimeoutExpired):
+def model_revision(model: str) -> str | None:
+    """The Hugging Face snapshot the server will load; None for a local folder or no cache."""
+    if Path(model).expanduser().exists():
         return None
-    return done.stdout if done.returncode == 0 else None
+    hf_home = Path(os.environ.get("HF_HOME", Path.home() / ".cache" / "huggingface"))
+    cache = Path(os.environ.get("HF_HUB_CACHE", hf_home / "hub"))
+    ref = cache / ("models--" + model.replace("/", "--")) / "refs" / "main"
+    return ref.read_text(encoding="utf-8").strip() if ref.is_file() else None
 
 
-def session_record(cfg: Config, run_command) -> dict:
-    git = ["git", "-C", str(HERE)]
+def session_record(cfg: Config, commands: Commands) -> dict:
+    simulated = cfg.launcher != DEFAULT_LAUNCHER
+    status = git_status(commands)
     return {
-        "format": "weave-evaluator-session draft-1",
+        "record": "weave-evaluator-session",
+        "record_version": "draft-1",
         "note": "Exploratory baseline runs (spec 0006), outside the Phase 1 evidence contract.",
+        "source": "simulated" if simulated else "measured",
+        "simulation": simulated,
         "started_utc": utc_now(),
         "model": cfg.model,
+        "model_revision": model_revision(cfg.model),
         "thinking": cfg.thinking,
         "port": cfg.port,
         "runs_planned": cfg.runs,
@@ -310,6 +366,7 @@ def session_record(cfg: Config, run_command) -> dict:
         "timeouts_s": {
             "load": cfg.load_timeout_s,
             "setting": cfg.setting_timeout_s,
+            "finish_grace": cfg.finish_grace_s,
             "cooldown": cfg.cooldown_s,
         },
         "allow_unfit_power": cfg.allow_unfit_power,
@@ -321,18 +378,19 @@ def session_record(cfg: Config, run_command) -> dict:
         },
         "runner_sha256": sha256_file(Path(__file__)),
         "launcher": {"path": str(cfg.launcher), "sha256": sha256_file(cfg.launcher)},
-        "weave_commit": (_output([*git, "rev-parse", "HEAD"]) or "").strip() or None,
-        "weave_uncommitted_changes": _output([*git, "status", "--porcelain"]) not in ("", None),
+        "weave_commit": (commands(["git", "-C", str(HERE), "rev-parse", "HEAD"]) or "").strip()
+        or None,
+        "weave_uncommitted_changes": None if status is None else bool(status),
         "python": {"executable": cfg.python, "version": platform.python_version()},
-        "packages": (_output([cfg.python, "-m", "pip", "freeze"]) or "").splitlines(),
-        "mac": {name: run_command(args) for name, args in MAC_FIXED.items()},
+        "packages": (run_command([cfg.python, "-m", "pip", "freeze"], 120.0) or "").splitlines(),
+        "mac": {name: commands(args) for name, args in MAC_FIXED.items()},
         "platform": platform.platform(),
     }
 
 
-def http_status(url: str, timeout: float = 2.0) -> int | None:
+def http_status(url: str, timeout_s: float = 2.0) -> int | None:
     try:
-        with urllib.request.urlopen(url, timeout=timeout) as response:
+        with urllib.request.urlopen(url, timeout=timeout_s) as response:
             return response.status
     except urllib.error.HTTPError as error:
         return error.code
@@ -364,26 +422,9 @@ def warm_up(cfg: Config) -> dict:
     return {"status": status, "seconds": round(time.monotonic() - started, 3), "response": text}
 
 
-def request_mark(memory_dir: Path, pid: int, seq: int, label: str, wait_s: float = 15.0):
-    """Ask the server for a memory mark and wait for it; None if it never came."""
-    request = memory_dir / marks.REQUEST_FILE
-    pending = memory_dir / (marks.REQUEST_FILE + ".tmp")
-    pending.write_text(json.dumps({"seq": seq, "label": label}), encoding="utf-8")
-    os.replace(pending, request)
-    try:
-        os.kill(pid, signal.SIGUSR1)
-    except ProcessLookupError:
-        return None
-    deadline = time.monotonic() + wait_s
-    while time.monotonic() < deadline:
-        for mark in marks.read_marks(memory_dir):
-            if mark["seq"] == seq:
-                return mark
-        time.sleep(0.05)
-    return None
-
-
-def stop(process: subprocess.Popen, first=signal.SIGINT, grace_s: float = 60.0) -> dict:
+def stop(
+    process: subprocess.Popen, first: signal.Signals = signal.SIGINT, grace_s: float = 60.0
+) -> dict:
     """Stop politely, then firmly. Returns the exit code and which signal ended it."""
     for sig, wait_s in ((first, grace_s), (signal.SIGTERM, 10.0), (signal.SIGKILL, 10.0)):
         if process.poll() is not None:
@@ -427,19 +468,17 @@ def evaluator_command(cfg: Config, run_dir: Path, run: int) -> list[str]:
 def wait_until_loaded(cfg: Config, server: subprocess.Popen, memory_dir: Path) -> tuple[str, str]:
     """The model loads in the background after start-up; wait for the launcher's load mark."""
     deadline = time.monotonic() + cfg.load_timeout_s
-    while time.monotonic() < deadline:
-        for mark in marks.read_marks(memory_dir):
+    loaded = False
+    while not loaded and time.monotonic() < deadline:
+        for mark in mark_protocol.read_marks(memory_dir):
             if mark["label"] == "load_failed":
                 return "load_failed", mark.get("error", "")
-            if mark["label"] == "load":
-                break
-        else:
+            loaded = loaded or mark["label"] == "load"
+        if not loaded:
             if server.poll() is not None:
                 return "server_exited", f"the server exited with code {server.returncode}"
             time.sleep(0.2)
-            continue
-        break
-    else:
+    if not loaded:
         return "load_timeout", f"no load mark within {cfg.load_timeout_s:g} s"
     health = f"http://127.0.0.1:{cfg.port}/health"
     while time.monotonic() < deadline:
@@ -451,8 +490,36 @@ def wait_until_loaded(cfg: Config, server: subprocess.Popen, memory_dir: Path) -
     return "load_timeout", f"the server did not answer /health within {cfg.load_timeout_s:g} s"
 
 
-def run_evaluator(cfg, run_dir, run, server, memory_dir, next_seq) -> dict:
-    """Run the evaluator, marking memory at every setting boundary and enforcing time limits."""
+def server_problem(
+    cfg: Config, server: subprocess.Popen, current: str, since: float, check_health: bool
+) -> tuple[str, str] | None:
+    """Why this run cannot go on with this server, or None if it can."""
+    if server.poll() is not None:
+        return "server_died", f"the server exited with code {server.returncode} during {current}"
+    if check_health and http_status(f"http://127.0.0.1:{cfg.port}/health") == 503:
+        return (
+            "server_unhealthy",
+            f"the server's /health turned 503 during {current} (its generation thread stopped)",
+        )
+    if time.monotonic() - since > cfg.setting_timeout_s:
+        return "setting_timeout", f"{current} did not finish within {cfg.setting_timeout_s:g} s"
+    return None
+
+
+def run_evaluator(
+    cfg: Config,
+    run_dir: Path,
+    run: int,
+    server: subprocess.Popen,
+    memory_dir: Path,
+    next_seq: Callable[[], int],
+) -> dict:
+    """Run the evaluator, marking memory at each setting boundary and watching the server.
+
+    The evaluator writes its JSON only at the very end. So when a setting hangs or the server
+    fails, the runner takes that setting's memory mark, stops the server and lets the evaluator
+    run on: its remaining requests fail fast, and the settings that finished keep their rows.
+    """
     command = evaluator_command(cfg, run_dir, run)
     # Unbuffered so each "Running ..." line arrives as it is printed; no colour codes or line
     # wrapping from rich, so the line is matched as plain text.
@@ -464,14 +531,24 @@ def run_evaluator(cfg, run_dir, run, server, memory_dir, next_seq) -> dict:
     )  # fmt: skip
     lines: queue.Queue = queue.Queue()
 
-    def read():
+    def read() -> None:
         for line in evaluator.stdout:
             lines.put(line)
         lines.put(None)
 
     threading.Thread(target=read, daemon=True).start()
-    current, since, outcome, detail = "evaluator_start", started, "ok", ""
+    current, since = "evaluator_start", started
+    outcome, detail = "ok", ""
+    server_stop = evaluator_stop = finish_by = None
+    next_health = started + HEALTH_EVERY_S
     missing_marks, boundaries = [], []
+
+    def mark(label: str) -> dict | None:
+        taken = mark_protocol.request_mark(memory_dir, next_seq(), label)
+        if taken is None:
+            missing_marks.append(label)
+        return taken
+
     with (run_dir / "evaluator.log").open("x", encoding="utf-8") as log:
         while True:
             try:
@@ -480,46 +557,54 @@ def run_evaluator(cfg, run_dir, run, server, memory_dir, next_seq) -> dict:
                 line = ""
             if line is None:
                 break
+            now = time.monotonic()
             if line:
-                now = time.monotonic()
                 log.write(f"{now - started:10.3f}  {line}")
                 log.flush()
                 print(line, end="", flush=True)
                 found = SETTING_LINE.search(line)
                 if found:
-                    seen_ns = time.time_ns()
-                    mark = request_mark(memory_dir, server.pid, next_seq(), current)
-                    if mark is None:
-                        missing_marks.append(current)
+                    if server_stop is None:
+                        seen_ns = time.time_ns()
+                        taken = mark(current)
+                        lag = None if taken is None else (taken["wall_time_ns"] - seen_ns) / 1e6
+                        boundaries.append({"before": current, "mark_lag_ms": lag})
                     current, since = setting_key(int(found[1]), int(found[2]), found[3]), now
-                    # How long after the evaluator announced the setting the counter was reset.
-                    boundaries.append(
-                        {
-                            "setting": current,
-                            "mark_lag_ms": None
-                            if mark is None
-                            else round((mark["wall_time_ns"] - seen_ns) / 1e6, 3),
-                        }
-                    )
-            if server.poll() is not None:
-                outcome = "server_died"
-                detail = f"the server exited with code {server.returncode} during {current}"
+            if server_stop is None:
+                # Every few seconds, and at every setting boundary: a dead generation thread makes
+                # every later request fail at once, so the evaluator can finish within seconds.
+                check_health = now >= next_health or bool(line and SETTING_LINE.search(line))
+                if check_health:
+                    next_health = now + HEALTH_EVERY_S
+                problem = server_problem(cfg, server, current, since, check_health)
+                if problem:
+                    outcome, detail = problem
+                    if server.poll() is None:
+                        mark(current)
+                    server_stop = stop(server)
+                    finish_by = time.monotonic() + cfg.finish_grace_s
+                    say(f"{detail}. Server stopped; the evaluator finishes so its rows are kept")
+            elif time.monotonic() > finish_by:
+                detail += (
+                    f"; the evaluator did not finish within {cfg.finish_grace_s:g} s after "
+                    "the server stopped, so it was stopped and wrote no rows"
+                )
+                evaluator_stop = stop(evaluator, first=signal.SIGTERM, grace_s=10.0)
                 break
-            if time.monotonic() - since > cfg.setting_timeout_s:
-                outcome = "setting_timeout"
-                detail = f"{current} did not finish within {cfg.setting_timeout_s:g} s"
-                break
-    ended = stop(evaluator, first=signal.SIGTERM, grace_s=10.0) if outcome != "ok" else None
     exit_code = evaluator.wait()
     if outcome == "ok":
-        if request_mark(memory_dir, server.pid, next_seq(), current) is None:
-            missing_marks.append(current)
-        if exit_code != 0:
+        problem = server_problem(cfg, server, current, time.monotonic(), check_health=True)
+        if problem:
+            outcome, detail = problem
+        if server.poll() is None:
+            mark(current)
+        if outcome == "ok" and exit_code != 0:
             outcome, detail = "evaluator_failed", f"the evaluator exited with code {exit_code}"
     return {
         "command": command,
         "exit_code": exit_code,
-        "stopped": ended,
+        "evaluator_stop": evaluator_stop,
+        "server_stop": server_stop,
         "seconds": round(time.monotonic() - started, 3),
         "outcome": outcome,
         "detail": detail,
@@ -528,41 +613,47 @@ def run_evaluator(cfg, run_dir, run, server, memory_dir, next_seq) -> dict:
     }
 
 
-def check_rows(cfg: Config, run_dir: Path, memory_dir: Path) -> tuple[list[dict], list[str]]:
+def peak_of(marks: list[dict], label: str) -> int | None:
+    return next((m["peak_bytes"] for m in marks if m["label"] == label), None)
+
+
+def check_rows(cfg: Config, run_dir: Path, marks: list[dict]) -> tuple[list[dict], list[str]]:
     """The evaluator's rows, each with its MLX peak, and every setting that did not fully work."""
     path = run_dir / "evaluator.json"
     records = json.loads(path.read_text(encoding="utf-8"))["records"] if path.exists() else []
     by_key = {
         setting_key(r["batch_size"], r["prefill_target"], r["prompt_type"]): r for r in records
     }
-    peaks = {m["label"]: m["peak_bytes"] for m in marks.read_marks(memory_dir) if m["seq"] > 0}
     rows, failures = [], []
     for setting in expected_settings(cfg):
         key = setting_key(*setting)
-        row = by_key.get(key)
+        row, peak = by_key.get(key), peak_of(marks, key)
         if row is None:
-            failures.append(f"{key}: no row (every request failed, or the run stopped first)")
+            failure = f"{key}: no row (every request failed, or the run stopped first)"
+            failures.append(failure + ("" if peak is None else f"; MLX peak {peak} bytes"))
             continue
         if row["success_count"] != row["total_requests"]:
             failures.append(
                 f"{key}: {row['success_count']} of {row['total_requests']} requests succeeded"
             )
-        rows.append({"setting": key, **row, "mlx_peak_bytes": peaks.get(key)})
+        rows.append({"setting": key, **row, "mlx_peak_bytes": peak})
     return rows, failures
 
 
-def one_run(cfg: Config, run: int, run_command) -> dict:
+def one_run(cfg: Config, run: int, commands: Commands) -> dict:
     run_dir = cfg.out / f"run-{run}"
     memory_dir = run_dir / "memory"
     memory_dir.mkdir(parents=True)
-    record = {"run": run, "started_utc": utc_now(), "mac_before": mac_state(run_command)}
-    seq = iter(range(1, 10_000))
-    command = server_command(cfg, memory_dir)
-    record["server_command"] = command
+    record = {"run": run, "started_utc": utc_now(), "mac_before": mac_state(commands)}
+    seq = iter(range(1, 1_000_000))
+    record["server_command"] = server_command(cfg, memory_dir)
     say(f"run {run}/{cfg.runs}: starting a fresh server")
     with (run_dir / "server.log").open("xb") as server_log:
         server = subprocess.Popen(
-            command, stdout=server_log, stderr=subprocess.STDOUT, start_new_session=True
+            record["server_command"],
+            stdout=server_log,
+            stderr=subprocess.STDOUT,
+            start_new_session=True,
         )
         try:
             outcome, detail = wait_until_loaded(cfg, server, memory_dir)
@@ -570,11 +661,9 @@ def one_run(cfg: Config, run: int, run_command) -> dict:
                 say("model loaded; warm-up question (not counted)")
                 record["warmup"] = warm_up(cfg)
                 if record["warmup"]["status"] != 200:
-                    outcome, detail = (
-                        "warmup_failed",
-                        f"warm-up answered {record['warmup']['status']}",
-                    )
-                request_mark(memory_dir, server.pid, next(seq), "warmup")
+                    status = record["warmup"]["status"]
+                    outcome, detail = "warmup_failed", f"warm-up answered {status}"
+                mark_protocol.request_mark(memory_dir, next(seq), "warmup")
             if outcome == "ok":
                 say("running the evaluator")
                 record["evaluator"] = run_evaluator(
@@ -582,27 +671,24 @@ def one_run(cfg: Config, run: int, run_command) -> dict:
                 )
                 outcome, detail = record["evaluator"]["outcome"], record["evaluator"]["detail"]
         finally:
-            record["server_stop"] = stop(server)
-    rows, failures = check_rows(cfg, run_dir, memory_dir)
+            already = record.get("evaluator", {}).get("server_stop")
+            record["server_stop"] = already or stop(server)
+    marks = mark_protocol.read_marks(memory_dir)
+    rows, failures = check_rows(cfg, run_dir, marks)
     if outcome == "ok" and failures:
         outcome = "completed_with_failures"
-    all_marks = marks.read_marks(memory_dir)
     record.update(
         outcome=outcome,
         detail=detail,
         failures=failures,
         rows=rows,
         memory={
-            "load_peak_bytes": next(
-                (m["peak_bytes"] for m in all_marks if m["label"] == "load"), None
-            ),
-            "warmup_peak_bytes": next(
-                (m["peak_bytes"] for m in all_marks if m["label"] == "warmup"), None
-            ),
-            "marks": all_marks,
+            "load_peak_bytes": peak_of(marks, "load"),
+            "warmup_peak_bytes": peak_of(marks, "warmup"),
+            "marks": marks,
         },
         finished_utc=utc_now(),
-        mac_after=mac_state(run_command),
+        mac_after=mac_state(commands),
     )
     write_new(run_dir / "run.json", record)
     say(f"run {run}: {outcome}{': ' + detail if detail else ''}")
@@ -610,13 +696,13 @@ def one_run(cfg: Config, run: int, run_command) -> dict:
 
 
 def _spread(values: list) -> dict | None:
+    """Median, lowest and highest. Integer bytes stay integers (median_low picks a real value)."""
     if not values:
         return None
-    middle = (
-        statistics.median_low(values)
-        if all(isinstance(v, int) for v in values)
-        else (statistics.median(values))
-    )
+    if all(isinstance(v, int) for v in values):
+        middle = statistics.median_low(values)
+    else:
+        middle = statistics.median(values)
     return {"median": middle, "min": min(values), "max": max(values)}
 
 
@@ -641,6 +727,7 @@ def summarise(cfg: Config, records: list[dict]) -> dict:
         )
         settings[key] = entry
     return {
+        "model_revision_after": model_revision(cfg.model),
         "outcomes": {f"run-{r['run']}": r["outcome"] for r in records},
         "failures": {
             f"run-{r['run']}": r["failures"] + ([r["detail"]] if r["detail"] else [])
@@ -661,16 +748,18 @@ def _cell(spread: dict | None, digits: int, scale: float = 1.0) -> str:
 
 
 def summary_markdown(cfg: Config, session: dict, summary: dict) -> str:
+    chip = (session["mac"]["chip"] or "unknown chip").strip()
+    memory = session["mac"]["memory_bytes"]
+    mac = f"{chip}, {int(memory) / 2**30:.0f} GiB" if memory else chip
     out = [
         f"# Evaluator session `{cfg.out.name}`",
         "",
-        f"- Model: `{cfg.model}`, thinking {cfg.thinking}, {cfg.max_output_tokens} output tokens",
+        f"- Model: `{cfg.model}` (revision {session['model_revision'] or 'unknown'}), "
+        f"thinking {cfg.thinking}, at most {cfg.max_output_tokens} output tokens",
         f"- Evaluator: lkk688/mlx-lab `{EVALUATOR_COMMIT[:7]}`, unchanged",
         f"- Server options added: {' '.join(cfg.server_args) or 'none (mlx_lm.server defaults)'}",
-        f"- Mac: {(session['mac']['chip'] or '?').strip()}, "
-        f"{session['mac']['memory_bytes'] and int(session['mac']['memory_bytes']) / 2**30:.0f} GiB"
-        if session["mac"]["memory_bytes"]
-        else f"- Mac: {(session['mac']['chip'] or '?').strip()}",
+        f"- Mac: {mac}",
+        f"- Source: {session['source']}",
         "- Runs: " + ", ".join(f"{k} {v}" for k, v in summary["outcomes"].items()),
         "- Each cell: median (lowest–highest) over the runs that have a row for that setting.",
         "  MLX peak is MLX's own count inside the server (`mx.get_peak_memory`), per setting.",
@@ -714,17 +803,17 @@ def write_checksums(out: Path) -> None:
     write_new(out / "SHA256SUMS", "\n".join(lines) + "\n")
 
 
-def run_session(cfg: Config, run_command) -> int:
+def run_session(cfg: Config, commands: Commands) -> int:
     """Every run gets a fresh server. Returns 0 only if every run finished with every setting."""
     cfg.out.mkdir(parents=True, exist_ok=False)
-    session = session_record(cfg, run_command)
+    session = session_record(cfg, commands)
     write_new(cfg.out / "session.json", session)
     records = []
     for run in range(1, cfg.runs + 1):
         if run > 1 and cfg.cooldown_s > 0:
             say(f"cooling down for {cfg.cooldown_s:g} s")
             time.sleep(cfg.cooldown_s)
-        record = one_run(cfg, run, run_command)
+        record = one_run(cfg, run, commands)
         records.append(record)
         if record["outcome"] in STOPPING and not cfg.continue_after_failure:
             say("stopping: the next run would repeat this failure (--continue-after-failure)")

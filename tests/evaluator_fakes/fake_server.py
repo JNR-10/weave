@@ -1,16 +1,26 @@
 """Stands in for serve_with_memory.py + mlx_lm.server in the runner tests (no MLX).
 
-Same command line as the real launcher. It uses the real launcher's MarkBook with a fake mx, so
-the runner's mark requests go through the real protocol. A chat request whose text says
-"b=<batch> p=<prefill>" sets the fake peak to batch * prefill * 1000 bytes, so a test can tell
-which setting a memory mark belongs to. FAKE_SERVER_MODE: ok, load_fails, die_on_eval.
+Same command line as the real launcher. It uses the real launcher's MarkBook and control port with
+a fake mx, so the runner's mark requests go through the real protocol. A chat request whose text
+says "b=<batch> p=<prefill>" sets the fake peak to batch * prefill * 1000 bytes, so a test can
+tell which setting a memory mark belongs to.
+
+FAKE_SERVER_MODE:
+- ok;
+- load_fails: the load fails, the process stays up and /health says 503, as in mlx_lm.server;
+- die_on_eval: the process exits at the first evaluator request;
+- hang: the b=2 p=1024 request never gets an answer;
+- unhealthy_on_eval: from the first evaluator request on, /health says 503 and requests get 500,
+  as when mlx_lm.server's generation thread dies (for example on an MLX allocation error).
+
+FAKE_HANG_AT_REQUEST=N makes the Nth streamed request hang, whatever its text (for a manual run
+of the real evaluator, whose prompts do not say "b=... p=...").
 """
 
 import importlib.util
 import json
 import os
 import re
-import signal
 import sys
 import threading
 import time
@@ -52,7 +62,8 @@ def main():
     port = int(server_args[server_args.index("--port") + 1])
     mx = FakeMx()
     book = launcher.MarkBook(marks_dir, mx)
-    state = {"healthy": True}
+    state = {"healthy": True, "streamed": 0}
+    hang_at = int(os.environ.get("FAKE_HANG_AT_REQUEST", "0"))
 
     class Handler(BaseHTTPRequestHandler):
         def log_message(self, *args):
@@ -99,7 +110,17 @@ def main():
                 if MODE == "die_on_eval":
                     os._exit(9)
                 mx.peak = max(mx.peak, int(setting[1]) * int(setting[2]) * 1000)
+                if MODE == "hang" and setting[0] == "b=2 p=1024":
+                    time.sleep(3600)
+                if MODE == "unhealthy_on_eval":
+                    state["healthy"] = False
+            if not state["healthy"]:
+                self._reply(500, {"error": "generation thread died"})
+                return
             if body.get("stream"):
+                state["streamed"] += 1
+                if state["streamed"] == hang_at:
+                    time.sleep(3600)
                 self._stream(body)
                 return
             self._reply(
@@ -118,7 +139,7 @@ def main():
         else:
             book.record(0, "load")
 
-    signal.signal(signal.SIGUSR1, book.on_signal)
+    book.serve_requests()
     httpd = ThreadingHTTPServer(("127.0.0.1", port), Handler)
     threading.Thread(target=load, daemon=True).start()
     try:

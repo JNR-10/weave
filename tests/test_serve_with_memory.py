@@ -6,6 +6,7 @@ prove what is recorded and when, not the real MLX numbers.
 
 import importlib.util
 import json
+import socket
 import sys
 import types
 from pathlib import Path
@@ -54,12 +55,28 @@ def test_a_mark_records_the_segment_peak_then_starts_a_new_segment(tmp_path):
     assert launcher.read_marks(tmp_path)[-1]["peak_bytes"] == 0
 
 
-def test_a_signal_records_the_requested_mark(tmp_path):
+def test_a_mark_asked_for_over_the_control_port_is_recorded_and_returned(tmp_path):
     book = launcher.MarkBook(tmp_path, FakeMx())
-    (tmp_path / "request.json").write_text(json.dumps({"seq": 4, "label": "b2-p4096-different"}))
-    book.on_signal(None, None)
-    assert launcher.read_marks(tmp_path)[-1]["label"] == "b2-p4096-different"
-    assert launcher.read_marks(tmp_path)[-1]["seq"] == 4
+    book.serve_requests()
+    mark = launcher.request_mark(tmp_path, seq=4, label="b2-p4096-different")
+    assert (mark["seq"], mark["label"], mark["peak_bytes"]) == (4, "b2-p4096-different", 5_000)
+    assert launcher.read_marks(tmp_path) == [mark]
+
+
+def test_a_garbled_request_is_answered_without_resetting_the_peak(tmp_path):
+    mx = FakeMx()
+    book = launcher.MarkBook(tmp_path, mx)
+    port = book.serve_requests()
+    with socket.create_connection(("127.0.0.1", port), timeout=5) as conn:
+        conn.sendall(b"not json\n")
+        reply = json.loads(conn.makefile("rb").readline())
+    assert "error" in reply
+    assert mx.peak == 5_000
+    assert launcher.read_marks(tmp_path) == []
+
+
+def test_no_mark_when_no_server_is_listening(tmp_path):
+    assert launcher.request_mark(tmp_path, seq=1, label="warmup", wait_s=0.5) is None
 
 
 class FakeProvider:
@@ -113,7 +130,6 @@ def test_main_starts_the_stock_server_with_its_arguments_unchanged(tmp_path, mon
     monkeypatch.setitem(sys.modules, "mlx.core", fake_mlx_core)
     monkeypatch.setitem(sys.modules, "mlx_lm", types.ModuleType("mlx_lm"))
     monkeypatch.setitem(sys.modules, "mlx_lm.server", fake_server)
-    monkeypatch.setattr(launcher.signal, "signal", lambda *args: None)
 
     server_args = ["--model", "mlx-community/Qwen3.5-9B-MLX-4bit", "--port", "8080"]
     launcher.main(["--marks-dir", str(tmp_path), "--", *server_args])
@@ -123,3 +139,5 @@ def test_main_starts_the_stock_server_with_its_arguments_unchanged(tmp_path, mon
     device = json.loads((tmp_path / "device.json").read_text())
     assert device["device_info"]["memory_size"] == 17_179_869_184
     assert device["mlx_version"] == "0.32.4"
+    # The control port is open for the runner's mark requests.
+    assert launcher.request_mark(tmp_path, seq=1, label="warmup")["peak_bytes"] == 0

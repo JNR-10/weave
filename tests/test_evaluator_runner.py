@@ -74,8 +74,8 @@ AC = "Now drawing from 'AC Power'\n"
 BATTERY = "Now drawing from 'Battery Power'\n"
 
 
-def fake_mac(batt=AC, settings=" lowpowermode 0\n"):
-    """Canned answers for the macOS commands the runner reads (a system boundary)."""
+def fake_mac(batt=AC, settings=" lowpowermode 0\n", git_status="", mlx_lm="ok\n"):
+    """Canned answers for the commands the runner reads (a system boundary)."""
     outputs = {
         ("pmset", "-g", "batt"): batt,
         ("pmset", "-g"): settings,
@@ -87,7 +87,15 @@ def fake_mac(batt=AC, settings=" lowpowermode 0\n"):
         ("sysctl", "-n", "machdep.cpu.brand_string"): "Apple M4\n",
         ("sw_vers",): "ProductName: macOS\nProductVersion: 26.1\n",
     }
-    return lambda args: outputs.get(tuple(args))
+
+    def run(args):
+        if args[0] == "git" and args[-2:] == ["status", "--porcelain"]:
+            return git_status
+        if args[-1:] == [runner.MLX_LM_PROBE]:
+            return mlx_lm
+        return outputs.get(tuple(args))
+
+    return run
 
 
 def free_port():
@@ -131,6 +139,16 @@ def test_battery_power_is_refused(tmp_path, capsys):
 def test_low_power_mode_is_refused(tmp_path, capsys):
     assert runner.main(cli(tmp_path), run_command=fake_mac(settings=" lowpowermode 1\n")) == 2
     assert "Low Power Mode" in capsys.readouterr().err
+
+
+def test_uncommitted_changes_in_the_weave_checkout_are_refused(tmp_path, capsys):
+    assert runner.main(cli(tmp_path), run_command=fake_mac(git_status=" M src/x.py\n")) == 2
+    assert "uncommitted changes" in capsys.readouterr().err
+
+
+def test_a_python_without_mlx_lm_is_refused(tmp_path, capsys):
+    assert runner.main(cli(tmp_path), run_command=fake_mac(mlx_lm=None)) == 2
+    assert "mlx_lm" in capsys.readouterr().err
 
 
 def test_a_port_already_in_use_is_refused(tmp_path, capsys):
@@ -197,6 +215,7 @@ def test_a_clean_session_runs_three_times_and_summarises_across_runs(tmp_path, m
     assert row["mean_ttft_ms"] == {"median": 202.0, "min": 102.0, "max": 302.0}
     # The fake server's peak for batch 2, prefill 4096 is 2 * 4096 * 1000 bytes.
     assert row["mlx_peak_bytes"] == {"median": 8_192_000, "min": 8_192_000, "max": 8_192_000}
+    assert read_json(out / "session.json")["source"] == "simulated"  # the fake launcher
     table = (out / "summary.md").read_text()
     assert "| batch 2, ~4096 tokens | 3 of 3 | 202.0 (102.0–302.0) |" in table
     assert table.index("Main numbers") < table.index("Repeated question")
@@ -221,8 +240,10 @@ def test_a_setting_with_no_row_is_reported_not_hidden(tmp_path, monkeypatch):
     assert code == 1
     run = read_json(out / "run-1/run.json")
     assert run["outcome"] == "completed_with_failures"
+    # The setting's memory is still reported: 4 * 4096 * 1000 bytes in the fake server.
     assert run["failures"] == [
-        "b4-p4096-different: no row (every request failed, or the run stopped first)"
+        "b4-p4096-different: no row (every request failed, or the run stopped first); "
+        "MLX peak 16384000 bytes"
     ]
     assert "| batch 4, ~4096 tokens | 0 of 1 | – |" in (out / "summary.md").read_text()
 
@@ -236,18 +257,33 @@ def test_a_partly_failed_setting_is_reported(tmp_path, monkeypatch):
     assert "run-1: b2-p1024-same: 1 of 2 requests succeeded" in (out / "summary.md").read_text()
 
 
-def test_a_hung_setting_is_stopped_and_the_session_does_not_wait_forever(tmp_path, monkeypatch):
-    code, out = session(tmp_path, monkeypatch, eval_mode="hang", runs=1, setting_timeout_s=2)
+def test_a_hung_setting_keeps_the_settings_before_it_and_its_own_memory(tmp_path, monkeypatch):
+    code, out = session(tmp_path, monkeypatch, server_mode="hang", runs=2, setting_timeout_s=2)
     assert code == 1
     run = read_json(out / "run-1/run.json")
     assert run["outcome"] == "setting_timeout"
     assert run["detail"] == "b2-p1024-same did not finish within 2 s"
-    # The evaluator was stopped before writing its file, so no setting has a row.
+    # The server was stopped and the evaluator allowed to finish, so it wrote its JSON: the four
+    # batch-1 settings that ran before the hang keep their rows.
+    assert [row["setting"] for row in run["rows"]] == [
+        "b1-p1024-same", "b1-p1024-different", "b1-p4096-same", "b1-p4096-different",
+    ]  # fmt: skip
+    # The hung setting's own memory was taken before the server stopped: 2 * 1024 * 1000.
     assert (
-        "b1-p1024-same: no row (every request failed, or the run stopped first)" in run["failures"]
+        "b2-p1024-same: no row (every request failed, or the run stopped first); "
+        "MLX peak 2048000 bytes" in run["failures"]
     )
-    # The server was stopped, so the port is free again.
     assert not runner.port_in_use(read_json(out / "session.json")["port"])
+    assert (out / "run-2").exists()  # a hung setting is not a reason to stop the session
+
+
+def test_a_server_whose_generation_thread_died_is_caught(tmp_path, monkeypatch):
+    code, out = session(tmp_path, monkeypatch, server_mode="unhealthy_on_eval", runs=2)
+    assert code == 1
+    run = read_json(out / "run-1/run.json")
+    assert run["outcome"] == "server_unhealthy"
+    assert run["evaluator"]["exit_code"] == 0
+    assert not (out / "run-2").exists()
 
 
 def test_a_server_that_dies_mid_run_ends_the_run_and_the_session(tmp_path, monkeypatch):
@@ -256,6 +292,8 @@ def test_a_server_that_dies_mid_run_ends_the_run_and_the_session(tmp_path, monke
     run = read_json(out / "run-1/run.json")
     assert run["outcome"] == "server_died"
     assert "code 9" in run["detail"]
+    assert run["evaluator"]["exit_code"] == 0  # let finish, so its own JSON was written
+    assert (out / "run-1/evaluator.json").exists()
     assert not (out / "run-2").exists()
 
 
@@ -294,3 +332,13 @@ def test_thinking_off_is_set_on_the_server_and_not_asked_of_the_evaluator(tmp_pa
     server = run["server_command"]
     assert server[server.index("--chat-template-args") + 1] == '{"enable_thinking": false}'
     assert "--enable-thinking" not in run["evaluator"]["command"]
+
+
+def test_the_model_revision_is_read_from_the_hugging_face_cache(tmp_path, monkeypatch):
+    refs = tmp_path / "hub/models--mlx-community--Qwen3.5-9B-MLX-4bit/refs"
+    refs.mkdir(parents=True)
+    (refs / "main").write_text("938d8919941c6e7efd3c7150eff7fe9d12afa631")
+    monkeypatch.setenv("HF_HUB_CACHE", str(tmp_path / "hub"))
+    _, out = session(tmp_path, monkeypatch, runs=1)
+    revision = read_json(out / "session.json")["model_revision"]
+    assert revision == "938d8919941c6e7efd3c7150eff7fe9d12afa631"

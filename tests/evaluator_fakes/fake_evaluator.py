@@ -6,8 +6,11 @@ request saying "b=<batch> p=<prefill>" so the fake server's memory
 changes. Numbers are made up but predictable: mean_ttft_ms = 100 * run + batch, where run is the
 number at the end of --base-url-name ("...-run2" gives 2).
 
+Like the real one, a failed request does not stop it: the setting gets no row ("Batch completely
+failed!") and it moves on, then writes its JSON at the very end.
+
 FAKE_EVAL_MODE: ok, drop_row (b4/p4096/different has no row), partial (b2/p1024/same has 1 of 2
-successes), hang (stops for good at b2/p1024/same).
+successes).
 """
 
 import argparse
@@ -26,7 +29,7 @@ def ask(base_url, model, text):
         data=json.dumps({"model": model, "messages": [{"role": "user", "content": text}]}).encode(),
         headers={"Content-Type": "application/json"},
     )
-    with urllib.request.urlopen(request, timeout=10) as response:
+    with urllib.request.urlopen(request, timeout=60) as response:
         response.read()
 
 
@@ -46,11 +49,13 @@ def main():
         for prefill in [int(x) for x in args.prefill_tokens.split(",")]:
             for prompt_type in ("same", "different"):
                 print(f"Running batch_size={batch}, prefill={prefill}, prompt={prompt_type}...")
-                if MODE == "hang" and (batch, prefill, prompt_type) == (2, 1024, "same"):
-                    time.sleep(3600)
                 # The real evaluator builds its prompt (tiktoken counting) before sending.
                 time.sleep(0.1)
-                ask(args.base_url, args.model, f"b={batch} p={prefill}")
+                try:
+                    ask(args.base_url, args.model, f"b={batch} p={prefill}")
+                except OSError:
+                    print("Batch completely failed!")
+                    continue
                 if MODE == "drop_row" and (batch, prefill, prompt_type) == (4, 4096, "different"):
                     print("Batch completely failed!")
                     continue
