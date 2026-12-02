@@ -1,7 +1,7 @@
 # Spec 0006: Current models, how we split, and baselines for the demo
 
-- **Status:** proposal for team review. Docs only: no code, lock or schema changes in this pull
-  request
+- **Status:** accepted (Qwen3.5 set) on pull request #7, Nov 30. Docs only: no code, lock or schema
+  changes
 - **Owner:** Urmi (placement policies, how-many-Macs decision). The model lock and the estimator
   changes are Mohit's area; the loader is Jainil's
 - **Branch:** `docs/urmi-advisor-model-split`
