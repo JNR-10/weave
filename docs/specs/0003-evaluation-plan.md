@@ -309,8 +309,10 @@ Each step passes `make check` and is committed on its own.
 
 1. **Spec:** this document.
 2. **Plan and checker:** the draft plan file, `weave.evaluation.plan` and its tests.
-3. **Statistics:** nearest-rank quantiles, the two-level bootstrap and the decision rule, with
-   known-answer tests.
+3. **Statistics (done, pull request #5):** nearest-rank quantiles, the two-level bootstrap and the
+   decision rule, with known-answer tests. Before the combiner uses it, the code catches up with
+   this spec: per-request ITL, the `end_to_end_ms` name, and the shared "number, infinity allowed"
+   checks moved into `weave.contracts.reading`.
 4. **Combiner:** `weave.evaluation.combine`, the validity gates and the command, with tests.
 5. **Pointers:** one line each in `AGENTS.md` and `README.md`.
 6. **Pilot and freeze (after P2-E):** fix the margin, the rates and the induced conditions, mark a
