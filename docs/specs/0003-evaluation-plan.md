@@ -135,19 +135,28 @@ the combiner refuses measured results against a draft.
 
 Per request: TTFT (including queueing), end-to-end latency, output tokens, TPOT as
 `(end_to_end − TTFT) / (output_tokens − 1)`, and inter-token latencies. Token counts come from the
-tokenizer or the server's own count, never from the number of streamed chunks.
+tokenizer or the server's own count, never from the number of streamed chunks, and follow Phase 1's
+`generation_tokens` definition, which may include a final end-of-sequence token. A success with one
+output token has no TPOT, so it is left out of the TPOT column, not counted as zero.
+
+A request's **ITL** is the p95 of its own gaps between tokens, so every request gives one value,
+however many tokens it wrote. A failed or out-of-memory request's ITL is infinite, and a one-token
+success has none. Pooling every gap instead would let a long success outvote many failures: 20
+failures in 100 requests add 20 infinite values to about 10,000 finite ones, and the p95 stays
+finite.
 
 Per cell:
 
 - **Primary:** p95 end-to-end latency, pooled over all measured requests.
 - **Latency, reported:** p50, p90, p95 and p99 of TTFT and end-to-end latency; p50 and p95 TPOT;
-  p95 inter-token latency. p99 is reported only when a cell has at least 100 measured requests, and
+  p95 over requests of each request's ITL. p99 is reported only when a cell has at least 100 measured requests, and
   is labelled as resting on few samples.
 - **Throughput, reported:** prefill tokens/s and decode tokens/s (the advisor's format), output
   tokens/s, requests/s.
 - **SLOs and goodput:** the share of requests that meet both the TTFT and the TPOT limit, with the
   limits declared per model in the plan (MLPerf's server limits, TTFT ≤ 2 s and TPOT ≤ 100 ms for
-  an 8B-class model, are the starting point).
+  an 8B-class model, are the starting point). A one-token success has no TPOT, so it is judged on
+  the TTFT limit alone.
 - **Health:** failed requests, out-of-memory requests, peak memory per Mac, swap used during the
   run, thermal state at start and end, and for the adaptive arm the number of switches and the time
   each took.
@@ -174,7 +183,11 @@ single run.
   2. the candidate has no more failed and out-of-memory requests than the reference (RQ1 says "lower
      p95 latency without more failed requests");
   3. the whole 95% interval of the p95 ratio lies below `1 − margin`.
-- **WORSE** is the same rule the other way round. Anything else is **NO_FINDING**, with the interval
+- **WORSE** is the same rule with the two arms swapped: both cells pass the gates, the reference has
+  no more failed and out-of-memory requests than the candidate, and the whole interval lies above
+  `1 / (1 − margin)`, about 1.053 at a 5% margin. That is exactly "the reference's p95 is below
+  `1 − margin` of the candidate's", so BETTER and WORSE are equally hard to reach; `1 + margin`
+  would make WORSE slightly easier. Anything else is **NO_FINDING**, with the interval
   still reported: a difference smaller than the run-to-run spread is not a result
   (`experiments/README.md`).
 - **Margin:** at least 5%, raised to the reference arm's measured run-to-run spread from the pilot,
@@ -189,6 +202,11 @@ single run.
   run (`caffeinate`).
 - No swap in use at start (`sysctl vm.swapusage`). Swap that grows during the run marks it
   `degraded`: reported, not counted.
+- These gates read `pmset -g batt`, `pmset -g` (Low Power Mode), `pmset -g therm` and
+  `sysctl vm.swapusage`, none of which needs root. The record keeps their raw output at start and
+  end next to the parsed values, so a later reader can audit each gate decision. On a two-Mac run
+  every Mac records its own, and the combiner checks all of them. A slowdown alone is never read as
+  a thermal problem.
 - Every prompt unique within the repeat (no prompt-cache reuse).
 - For fixed-length workloads, every successful request has exactly the requested number of output
   tokens.
@@ -212,7 +230,11 @@ excluded), **the placement used** (plan ID and split; for the adaptive arm, ever
 order with the request index of each switch and its duration), and the requests. Each request has
 `request_id`, `request_kind` (`warmup` or `measured`), `status` (`success`, `failed`, `oom`),
 arrival time, and for a success the output tokens, TTFT, end-to-end latency and inter-token
-latencies.
+latencies. End-to-end latency is named `end_to_end_ms`, as in interface 2.0.0, so Phase 1 records
+and these records use one name for one measure.
+
+The run record has its **own schema folder and version**. Phase 1 evidence stays on interface 2.0.0
+unchanged, the same rule as B3's decision schema: committed contracts are never edited in place.
 
 Recording the placement is what lets RQ2 ("did it choose not to split?") and RQ3 ("which signals
 caused switches?") be answered from the records.
@@ -229,6 +251,10 @@ caused switches?") be answered from the records.
 A record for another plan or plan hash; an undeclared model, scenario or arm; a repeat out of range;
 two records for one cell and repeat; a repeated `run_id`; simulated and measured records together;
 measured records against a draft plan; a record whose cluster differs from the plan.
+
+The combiner, not the statistics functions, drops warmup requests (by `request_kind`) and passes
+each repeat's `repeat_wall_ms` to goodput and throughput. The statistics functions only see
+measured requests and trust the wall time they are given.
 
 ### Commands
 
@@ -267,14 +293,26 @@ measured records against a draft plan; a record whose cluster differs from the p
 4. Mohit: does the run record fit the runner he will build, and can it read thermal state and swap
    on every run?
 
+**Answers on pull request #5 (Nov 30):**
+
+1. **Agreed.** Mohit had no objection to the defaults, and Jainil approved and merged the pull
+   request.
+2. **Still open:** the SLO limits need a team decision, now for the Qwen3.5 sizes.
+3. **Still open:** which prompt set to freeze, and whether its licence allows committing it.
+4. **Yes to both (Mohit).** The run record is a superset of what Phase 1 already writes, and the
+   placement fields will be added when the runner is built. Thermal state, swap and power are read
+   on every run without root, as listed under the validity gates.
+
 ## Plan
 
 Each step passes `make check` and is committed on its own.
 
 1. **Spec:** this document.
 2. **Plan and checker:** the draft plan file, `weave.evaluation.plan` and its tests.
-3. **Statistics:** nearest-rank quantiles, the two-level bootstrap and the decision rule, with
-   known-answer tests.
+3. **Statistics (done, pull request #5):** nearest-rank quantiles, the two-level bootstrap and the
+   decision rule, with known-answer tests. Before the combiner uses it, the code catches up with
+   this spec: per-request ITL, the `end_to_end_ms` name, and the shared "number, infinity allowed"
+   checks moved into `weave.contracts.reading`.
 4. **Combiner:** `weave.evaluation.combine`, the validity gates and the command, with tests.
 5. **Pointers:** one line each in `AGENTS.md` and `README.md`.
 6. **Pilot and freeze (after P2-E):** fix the margin, the rates and the induced conditions, mark a
