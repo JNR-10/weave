@@ -135,7 +135,8 @@ the combiner refuses measured results against a draft.
 
 Per request: TTFT (including queueing), end-to-end latency, output tokens, TPOT as
 `(end_to_end − TTFT) / (output_tokens − 1)`, and inter-token latencies. Token counts come from the
-tokenizer or the server's own count, never from the number of streamed chunks.
+tokenizer or the server's own count, never from the number of streamed chunks. A success with one
+output token has no TPOT, so it is left out of the TPOT column, not counted as zero.
 
 Per cell:
 
