@@ -123,7 +123,7 @@ time(stage)   = measured time per layer type on that Mac, added up
 | ID | When | What | What we expect |
 | --- | --- | --- | --- |
 | E1 | Done, Dec 1 | Qwen3.5-9B on Mohit's M4 Air (B0, single Mac) | The single-Mac reference numbers. **Result:** 3 runs; 11 of 12 settings ran every time. 4 users with different ~4K-token questions failed in all 3 runs, with MLX peak memory about 12.05 GiB (issue #11) |
-| E2 | Demo | Qwen3.5-27B on Mohit's M4 Air | Does not fit, or swaps heavily: this is why splitting exists |
+| E2 | Done, Dec 1 | Qwen3.5-27B on Mohit's M4 Air | Does not fit, or swaps heavily: this is why splitting exists. **Result:** does not fit. It loaded at 14.09 GiB, then ran out of GPU memory on the warm-up question, before any setting; swap grew from 3.45 to 6.36 GiB (issue #12) |
 | E3 | After the demo, once a second Mac is available | Qwen3.5-27B split equally across two Macs (stock mlx-lm) | First real two-Mac baseline (B1) |
 | E4 | After the demo, optional | The same model under exo | Outside reference point |
 
