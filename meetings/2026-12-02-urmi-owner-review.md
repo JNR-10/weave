@@ -70,3 +70,15 @@ before deciding whether the file needs a summary mode. No change now.
   estimator changes for layer types.
 - The command reads the state file without naming an encoding. JSON is UTF-8, so this only matters
   on a machine with another default; `read_text(encoding="utf-8")` would make it explicit.
+
+## Decision
+
+**Urmi: approve** `weave.scheduler.candidates` for Phase 1 as its long-term owner. No code change
+is needed now. The four Phase 2 changes above are mine to plan with Mohit (estimator) and Jainil
+(runtime), when the new model lock lands.
+
+## Out of scope for this note
+
+- Re-running the Phase 1 acceptance numbers (unchanged).
+- Changing the committed schemas, the simulated fixture or the golden file.
+- The estimator's own review (Mohit, `meetings/2026-11-08-mohit-owner-review.md`).
