@@ -213,7 +213,7 @@ Slide details are worked out while building the deck.
 1. **Yes,** the Qwen3.5 set. Gemma 4 stays optional and comes later: the locked mlx-lm 0.32.2
    cannot pipeline-split it (`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`).
 2. **Yes,** for every speed table. Research claims ("Weave beats B3") still use spec 0003's method.
-3. **Yes.** Mohit confirms on the pull request.
+3. **Yes.** Mohit ran E1 and E2 on his M4 Air on Dec 1 (issues #11 and #12).
 4. **Yes, hold until after the demo.** Then, in order: a new model lock (Mohit, on the M4), the
    per-layer-type memory estimator (Mohit), and updates to B3 (spec 0004) and the evaluation plan's
    model list (Urmi). The loader needs no code change, only the new lock.
