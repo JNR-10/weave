@@ -150,8 +150,9 @@ workload, and why splitting across Macs is needed.
 
 | By | Task |
 | --- | --- |
-| Tue Dec 1 | Finish the timeout-race fix on PR #4 so it can merge |
-| Wed Dec 2 | Check the three mlx-lm points in section 3 (reading code; no second Mac needed) |
+| Done, Nov 30 | Finish the timeout-race fix on PR #4 so it can merge |
+| Done, Nov 30 | Check the three mlx-lm points in section 3 (reading code; no second Mac needed): PR #8 |
+| Done, Nov 30 | Not planned: the runner for the advisor's evaluator (spec 0007, PR #9), which Mohit used for E1 and E2 |
 | Thu Dec 3 | Demo slides: pipeline vs tensor parallelism, why pipeline over Thunderbolt 4, blocks of consecutive layers, cost by layer type |
 | Before Fri | Review PRs #5 and #6 |
 
