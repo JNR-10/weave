@@ -38,7 +38,7 @@ predicted gain beats the measured cost of switching.
 | **RQ2** | When is distributed inference actually useful — when should a workload use one, two, or three Macs? |
 | **RQ3** | Can the scheduler detect changing conditions and pick a better configuration without restarting the cluster? |
 
-## Status (December 1, 2026)
+## Status (December 2, 2026)
 
 Phase 1, the single-Mac bring-up, is done. Phase 2 needs a second Apple Silicon Mac, which has not
 been chosen yet (M5 Pro or M6). All two-Mac code is written and tested on Intel with fakes, and is
