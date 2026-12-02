@@ -33,7 +33,7 @@
 | Fits one Mac | Qwen3.5-9B | ~5 GB | One Mac should win; tests "don't split" (RQ2) |
 | Fits the bigger Mac only | Qwen3.5-27B | ~15 GB | Too big for the 16 GB Air's GPU limit |
 | Needs two Macs | Qwen3.5-35B-A3B (MoE) | ~20 GB | Too big for a 32 GB Mac alone; fits across two |
-| Optional | Gemma 4 (31B or 26B-A4B) | ~15–20 GB | Adds sliding-window attention |
+| Optional, later | Gemma 4 (31B or 26B-A4B) | ~15–20 GB | Adds sliding-window attention, but mlx-lm 0.32.2 cannot pipeline-split it, so it needs a patched mlx-lm first |
 
 - Sizes are estimates. macOS lets the GPU use about two thirds of RAM by default; read the real
   limit with `sysctl iogpu.wired_limit_mb` on each Mac and write it down.
