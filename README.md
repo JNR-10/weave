@@ -56,7 +56,7 @@ marked **unverified** until it runs on real hardware.
 | Two-Mac runtime | Built, unverified | Launch view, split-aware loader, bring-up scripts; spec 0005 and `experiments/phase2/README.md` |
 | Current models and split strategy | Agreed | Qwen3.5 9B, 27B, 35B-A3B; unequal `pipeline()` works for Qwen3.5 in mlx-lm 0.32.2; spec 0006 and `docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md` |
 | Runner for the advisor's evaluator | Used on the M4 | `scripts/phase2/run_evaluator.py` ran E1 and E2 and recorded their failures as spec 0007 defines; `docs/advisor-evaluator.md` |
-| Interface freeze 2.0.0 (gate G0) | Waiting for Urmi's sign-off | `meetings/phase1-interface-freeze.md` |
+| Interface freeze 2.0.0 (gate G0) | Signed by all three, 2026-12-02 | `meetings/phase1-interface-freeze.md` |
 | Adaptive policy, reconfiguration manager | Designed | Spring 2027, gates P3–P4 |
 
 `make check` on Intel: 566 passed, 1 skipped (the M4-only test).
