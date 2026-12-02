@@ -149,7 +149,7 @@ Per cell:
 
 - **Primary:** p95 end-to-end latency, pooled over all measured requests.
 - **Latency, reported:** p50, p90, p95 and p99 of TTFT and end-to-end latency; p50 and p95 TPOT;
-  p95 inter-token latency. p99 is reported only when a cell has at least 100 measured requests, and
+  p95 over requests of each request's ITL. p99 is reported only when a cell has at least 100 measured requests, and
   is labelled as resting on few samples.
 - **Throughput, reported:** prefill tokens/s and decode tokens/s (the advisor's format), output
   tokens/s, requests/s.
