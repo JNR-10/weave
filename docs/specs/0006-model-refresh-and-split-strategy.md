@@ -28,15 +28,18 @@
 
 ### 1. Models
 
-| Role | Model (4-bit) | Approx. size | Why |
+| Role | Model (4-bit) | Size on disk | Why |
 | --- | --- | --- | --- |
-| Fits one Mac | Qwen3.5-9B | ~5 GB | One Mac should win; tests "don't split" (RQ2) |
-| Fits the bigger Mac only | Qwen3.5-27B | ~15 GB | Too big for the 16 GB Air's GPU limit |
-| Needs two Macs | Qwen3.5-35B-A3B (MoE) | ~20 GB | Too big for a 32 GB Mac alone; fits across two |
+| Fits one Mac | Qwen3.5-9B | 5.54 GiB | One Mac should win; tests "don't split" (RQ2) |
+| Fits the bigger Mac only | Qwen3.5-27B | 14.95 GiB | Too big for the 16 GB Air's GPU limit |
+| Needs two Macs | Qwen3.5-35B-A3B (MoE) | 18.99 GiB | Too big for a 32 GB Mac alone; fits across two |
 | Optional, later | Gemma 4 (31B or 26B-A4B) | ~15–20 GB | Adds sliding-window attention, but mlx-lm 0.32.2 cannot pipeline-split it, so it needs a patched mlx-lm first |
 
-- Sizes are estimates. macOS lets the GPU use about two thirds of RAM by default; read the real
-  limit with `sysctl iogpu.wired_limit_mb` on each Mac and write it down.
+- Qwen3.5 sizes are the MLX 4-bit checkpoints on disk, from
+  `docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`. They include a vision part that is dropped
+  at load, so the loaded weights are a little smaller. Gemma 4 sizes are still estimates.
+- macOS lets the GPU use about two thirds of RAM by default; read the real limit with
+  `sysctl iogpu.wired_limit_mb` on each Mac and write it down.
 - Qwen4 has no downloadable weights yet (only the hosted Qwen4-Max), so it cannot run on a Mac.
 - Qwen2.5-7B stays only as the Phase 1 reference. Phase 1 evidence does not change.
 - Each new model needs its own model lock and both requirement locks regenerated, one on the M4
