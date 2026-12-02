@@ -225,7 +225,10 @@ Slide details are worked out while building the deck.
 - The Mac's default GPU memory limit is kept and recorded.
 - The `different` rows are the main numbers. The `same` rows are labelled "repeated question".
 - `mlx_lm.server` runs with its default options for the demo, all recorded. Tuning comes after.
-- Urmi decides which TPOT definition the slides use.
+- **TPOT on the slides (Urmi, Dec 2):** the evaluator's definition, writing time ÷ answer tokens,
+  labelled "TPOT (evaluator)", because every demo number comes from the evaluator. Spec 0003's
+  definition, ÷ (answer tokens − 1), is kept for research claims. The two differ by about 1% at
+  128 tokens and are never mixed in one table.
 
 ## After Friday
 
