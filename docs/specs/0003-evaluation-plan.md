@@ -139,6 +139,12 @@ tokenizer or the server's own count, never from the number of streamed chunks, a
 `generation_tokens` definition, which may include a final end-of-sequence token. A success with one
 output token has no TPOT, so it is left out of the TPOT column, not counted as zero.
 
+A request's **ITL** is the p95 of its own gaps between tokens, so every request gives one value,
+however many tokens it wrote. A failed or out-of-memory request's ITL is infinite, and a one-token
+success has none. Pooling every gap instead would let a long success outvote many failures: 20
+failures in 100 requests add 20 infinite values to about 10,000 finite ones, and the p95 stays
+finite.
+
 Per cell:
 
 - **Primary:** p95 end-to-end latency, pooled over all measured requests.
