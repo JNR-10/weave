@@ -252,6 +252,10 @@ A record for another plan or plan hash; an undeclared model, scenario or arm; a 
 two records for one cell and repeat; a repeated `run_id`; simulated and measured records together;
 measured records against a draft plan; a record whose cluster differs from the plan.
 
+The combiner, not the statistics functions, drops warmup requests (by `request_kind`) and passes
+each repeat's `repeat_wall_ms` to goodput and throughput. The statistics functions only see
+measured requests and trust the wall time they are given.
+
 ### Commands
 
 - `python -m weave.evaluation.plan --check <plan>` prints the plan's hash, status, and its cell,
