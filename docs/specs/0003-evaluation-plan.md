@@ -202,6 +202,11 @@ single run.
   run (`caffeinate`).
 - No swap in use at start (`sysctl vm.swapusage`). Swap that grows during the run marks it
   `degraded`: reported, not counted.
+- These gates read `pmset -g batt`, `pmset -g` (Low Power Mode), `pmset -g therm` and
+  `sysctl vm.swapusage`, none of which needs root. The record keeps their raw output at start and
+  end next to the parsed values, so a later reader can audit each gate decision. On a two-Mac run
+  every Mac records its own, and the combiner checks all of them. A slowdown alone is never read as
+  a thermal problem.
 - Every prompt unique within the repeat (no prompt-cache reuse).
 - For fixed-length workloads, every successful request has exactly the requested number of output
   tokens.
