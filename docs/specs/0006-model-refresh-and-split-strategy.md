@@ -163,9 +163,10 @@ workload, and why splitting across Macs is needed.
 | Done, Mon Nov 30 | PR #5: evaluation plan (spec 0003) and its statistics code: p95 latency, SLO goodput, two-level bootstrap and the better / worse / no-finding decision rule. Its closed-loop load at 1, 2 and 4 concurrent requests matches the advisor's evaluator (ask 4) |
 | Done, Mon Nov 30 | PR #6: profiled static baseline B3 (spec 0004), the strongest fixed split, timed per layer type so it fits current models (asks 2 and 3) |
 | Done, Mon Nov 30 | This spec: current models, how we split, the baseline protocol and the demo plan (asks 1 to 4) |
-| Tue Dec 1 | Collect the team's answers to the open questions below |
-| Wed Dec 2 | Answer review comments on PRs #5 and #6 |
-| Wed Dec 2 | Check how the advisor's evaluator defines TPOT, and note any difference from ours (spec 0003) |
+| Done, Nov 30 | Collect the team's answers to the open questions below |
+| Done, Nov 30 | Answer review comments on PRs #5 and #6 (both merged) |
+| Done, Nov 30 | Check how the advisor's evaluator defines TPOT, and note any difference from ours (spec 0003): see the decision below |
+| Done, Dec 2 | Sign the Phase 1 interface freeze, closing gate G0 (PR #15) |
 | Thu Dec 3 | Demo slides: what we measure, what makes a comparison fair, how we decide a result, and how this matches industry practice |
 
 ### Everyone
