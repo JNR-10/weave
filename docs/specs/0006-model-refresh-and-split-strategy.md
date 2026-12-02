@@ -140,9 +140,9 @@ workload, and why splitting across Macs is needed.
 
 | By | Task |
 | --- | --- |
-| Tue Dec 1 | Set up a separate environment with the advisor's evaluator and an mlx-lm that loads Qwen3.5. Check that Qwen3.5-9B and 27B (4-bit) download and load. If not, tell the team the same day |
-| Wed Dec 2 | Run E1: all 6 settings (batch 1/2/4 × prompt 1024/4096), 3 repeats each |
-| Thu Dec 3 | Run E2 with a time limit per setting (for example 10 minutes). Write down exactly how it fails: load error, out of memory, or heavy swap |
+| Done, Dec 1 | Set up a separate environment with the advisor's evaluator and an mlx-lm that loads Qwen3.5. Check that Qwen3.5-9B and 27B (4-bit) download and load. If not, tell the team the same day |
+| Done, Dec 1 | Run E1: all 6 settings (batch 1/2/4 × prompt 1024/4096), 3 repeats each |
+| Done, Dec 1 | Run E2 with a time limit per setting (for example 10 minutes). Write down exactly how it fails: load error, out of memory, or heavy swap |
 | Thu Dec 3 | Raw output to Drive. One results table for the demo, with the Mac details |
 | Before Fri | Review PRs #5 and #6 |
 
