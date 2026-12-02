@@ -1,6 +1,6 @@
 # Phase 1 Interface Freeze — Contract 2.0.0
 
-- **Status:** Draft, pending Urmi's sign-off. Mohit recorded positions on §11 on 2026-11-08 and Jainil on 2026-11-25; Urmi still needed.
+- **Status:** Signed by all three on 2026-12-02; gate G0 is closed. Positions on §11 were recorded by Mohit on 2026-11-08, Jainil on 2026-11-25 and Urmi on 2026-12-02.
 - **Drafted:** 2026-10-25 by Jainil
 - **Governs:** Revised Phase 1 Implementation Guide v2 (document version) and interface version 2.0.0. The two identifiers are separate.
 - **Sign-off:** [x] Jainil [x] Mohit [x] Urmi
