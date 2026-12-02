@@ -54,6 +54,10 @@
   must talk inside every layer for every token. Pipeline parallelism talks once per Mac boundary
   per token. Our Macs connect over Thunderbolt 4 (MLX's RING backend over TCP), where each message
   is slow to start, so fewer messages wins.
+- **One more exchange per pass:** at the end of every forward pass, stock mlx-lm shares the last
+  stage's hidden state with every Mac (an `all_gather`), so each Mac picks the same next token.
+  For a 4,096-token prompt on the 9B that is about 32 MiB per Mac in prefill, and 8 KiB per token
+  in decode. B3 (spec 0004) measures this cost instead of assuming it.
 - Tensor parallelism is MLX's default and is fast over Thunderbolt 5 (JACCL). We have no
   Thunderbolt 5 Macs, so it is out of scope, and the report says so.
 - **When the split changes:** only between requests, and only when the predicted gain is bigger
