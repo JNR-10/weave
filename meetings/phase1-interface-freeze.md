@@ -53,7 +53,7 @@ Guide gate G0 requires this record before Phase 1 sign-off. It states the shared
 - **Successful lifecycle:** `process_start → model_load_start → model_load_end →` serial requests `→ process_end`. Each request is `request_start, first_token, token…, first_visible_text, request_end`. `error` ends a failed attempt and is never a successful lifecycle.
 - **Token trace modes:** `full` (per-token rows) is the acceptance mode. `boundary` omits per-token rows and is used only for the matched logging-overhead check.
 
-## 7. Run provenance (proposed on `fix/telemetry-phase1-evidence-checks`; needs agreement)
+## 7. Run provenance (agreed by all three, 2026-12-02)
 
 - `run_summary.json` records `workload_sha256` and `model_lock_sha256` for byte-exact copies of the inputs in the run directory.
 - It records `git_commit` for the checkout the runner was imported from, and `git_dirty` for uncommitted tracked changes. A dirty run also saves `git-diff.patch`.
