@@ -228,6 +228,9 @@ arrival time, and for a success the output tokens, TTFT, end-to-end latency and 
 latencies. End-to-end latency is named `end_to_end_ms`, as in interface 2.0.0, so Phase 1 records
 and these records use one name for one measure.
 
+The run record has its **own schema folder and version**. Phase 1 evidence stays on interface 2.0.0
+unchanged, the same rule as B3's decision schema: committed contracts are never edited in place.
+
 Recording the placement is what lets RQ2 ("did it choose not to split?") and RQ3 ("which signals
 caused switches?") be answered from the records.
 
