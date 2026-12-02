@@ -3,7 +3,7 @@
 - **Status:** Draft, pending Urmi's sign-off. Mohit recorded positions on §11 on 2026-11-08 and Jainil on 2026-11-25; Urmi still needed.
 - **Drafted:** 2026-10-25 by Jainil
 - **Governs:** Revised Phase 1 Implementation Guide v2 (document version) and interface version 2.0.0. The two identifiers are separate.
-- **Sign-off:** [x] Jainil [x] Mohit [ ] Urmi
+- **Sign-off:** [x] Jainil [x] Mohit [x] Urmi
 
 Guide gate G0 requires this record before Phase 1 sign-off. It states the shared names, units and semantics that the three Phase 1 components exchange.
 
