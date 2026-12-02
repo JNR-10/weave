@@ -26,3 +26,22 @@
 | Output feeds the placement policies B0–B2 unchanged | Pass — `weave.scheduler.policies` reads `generate`'s result once |
 
 No blocking findings for Phase 1.
+
+## What Phase 2 must change (not Phase 1 bugs)
+
+1. **Layer types.** The model profile has no layer types, so the estimate charges KV cache to every
+   layer. Qwen3.5 keeps KV in only 1 layer in 4 and a small fixed state in the other 3. The profile
+   needs a per-layer type list from the locked `config.json`, passed to the estimator (Mohit,
+   P2-E). Until then the estimate has the wrong shape for Qwen3.5: too high at long contexts, and
+   missing the linear-attention state. B3 already refuses layer types the estimator does not model
+   (spec 0004).
+2. **Concurrency.** Phase 1 accepts one request only. The demo runs and spec 0003 use 1, 2 and 4,
+   and E1 showed that 4 users with long questions is exactly where the 9B stops fitting. The
+   estimate already multiplies KV by concurrency, so lifting this is a change to the limit check,
+   plus tests at 2 and 4.
+3. **Measured input.** Every candidate is written with `simulation: true` whatever the input. When
+   the limit check accepts measured input, the candidate must carry the input's `source` and
+   `simulation` instead, in the same change, or measured candidates would be labelled simulated.
+4. **Snapshot IDs.** Plan IDs ignore budgets and the model revision by design, so a changed
+   measurement must always come with a new `snapshot_id`. The Phase 2 profiler must never reuse
+   one.
