@@ -225,7 +225,8 @@ excluded), **the placement used** (plan ID and split; for the adaptive arm, ever
 order with the request index of each switch and its duration), and the requests. Each request has
 `request_id`, `request_kind` (`warmup` or `measured`), `status` (`success`, `failed`, `oom`),
 arrival time, and for a success the output tokens, TTFT, end-to-end latency and inter-token
-latencies.
+latencies. End-to-end latency is named `end_to_end_ms`, as in interface 2.0.0, so Phase 1 records
+and these records use one name for one measure.
 
 Recording the placement is what lets RQ2 ("did it choose not to split?") and RQ3 ("which signals
 caused switches?") be answered from the records.
