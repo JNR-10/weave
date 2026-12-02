@@ -113,3 +113,14 @@ Recorded for team review. With Mohit's and Jainil's boxes checked, G0 closes whe
 | 2 | **Team-only Google Drive folder as the shared backup.** Every evidence zip is uploaded there unchanged, and the experiment README records its name and SHA-256 (my "yes" to Urmi on PR #3, 2026-11-12). Local `donotcheckin/` copies stay. The folder link stays out of the repository. See §9 and `CONTRIBUTING.md`. |
 | 3 | **Agree with Mohit.** Leave `.rocketride/` in the shared `.gitignore`; new personal paths go in `.git/info/exclude`. |
 | 4 | **Agree with Mohit.** Keep the Phase 1 fixture at 4 bytes per element; calibrate bf16 and 256-token steps in P2-E. |
+
+### Urmi positions (2026-12-02)
+
+With this, all three positions are recorded and the open items are settled.
+
+| # | Urmi position |
+| --- | --- |
+| 1 | **Yes — keep under 2.0.0, no version bump.** Same as Mohit and Jainil. The provenance fields are additions, and the validator already enforces them. |
+| 2 | **Both: local copies and the team Drive folder.** Each member keeps the peer zip and its SHA-256 in `donotcheckin/`, and every zip is also uploaded unchanged to the team-only Drive folder, which I asked for on PR #3. The folder link stays out of the repository. |
+| 3 | **Agree with Mohit and Jainil.** Leave `.rocketride/` in the shared `.gitignore`; new personal paths go in `.git/info/exclude`. |
+| 4 | **Agree with Mohit and Jainil.** Keep the Phase 1 fixture at 4 bytes per element. The new Qwen3.5 models make this calibration more important, because only their full-attention layers hold KV cache; it belongs with the per-layer-type estimator in P2-E. |
