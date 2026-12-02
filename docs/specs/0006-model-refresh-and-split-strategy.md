@@ -235,8 +235,9 @@ failed. Kept for the runs after the demo.
 
 ## After Friday
 
-1. **Team decisions** on the open questions.
-2. **E3** once a second Mac is available.
-3. **New model lock** for the chosen models (Mohit, on the M4), in its own pull request.
-4. **Estimator and profile updates** for cost by layer type (Mohit), then the B3 spec and the
+1. **E3** once a second Mac is available.
+2. **New model lock** for the chosen models (Mohit, on the M4), in its own pull request.
+3. **Estimator and profile updates** for cost by layer type (Mohit), then the B3 spec and the
    evaluation plan updated to match (Urmi).
+
+The team decisions on the open questions were made on pull request #7 (see the answers above).
