@@ -293,6 +293,11 @@ measured requests and trust the wall time they are given.
 4. Mohit: does the run record fit the runner he will build, and can it read thermal state and swap
    on every run?
 
+**Answers on pull request #5 (Nov 30):**
+
+1. **Agreed.** Mohit had no objection to the defaults, and Jainil approved and merged the pull
+   request.
+
 ## Plan
 
 Each step passes `make check` and is committed on its own.
