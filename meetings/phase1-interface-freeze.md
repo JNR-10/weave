@@ -58,7 +58,7 @@ Guide gate G0 requires this record before Phase 1 sign-off. It states the shared
 - `run_summary.json` records `workload_sha256` and `model_lock_sha256` for byte-exact copies of the inputs in the run directory.
 - It records `git_commit` for the checkout the runner was imported from, and `git_dirty` for uncommitted tracked changes. A dirty run also saves `git-diff.patch`.
 - The validator rejects runs that are dirty, have no commit, or whose copied inputs no longer match their hashes.
-- These are additions within 2.0.0; no field is renamed or removed. **Mohit (2026-11-08):** keep under 2.0.0; do not bump. Already enforced by the M4 acceptance validator. **Jainil (2026-11-25):** agree. Still needs Urmi.
+- These are additions within 2.0.0; no field is renamed or removed. **Mohit (2026-11-08):** keep under 2.0.0; do not bump. Already enforced by the M4 acceptance validator. **Jainil (2026-11-25):** agree. **Urmi (2026-12-02):** agree.
 
 ## 8. Model-lock format
 
