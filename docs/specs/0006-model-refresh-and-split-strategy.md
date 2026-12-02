@@ -91,12 +91,15 @@ time(stage)   = measured time per layer type on that Mac, added up
   `config.json`.
 - The B3 profile (spec 0004) times each layer **type** on each Mac.
 
-**Still to check in the mlx-lm source (Jainil, this week):**
+**Checked in the mlx-lm source (Jainil, pull request #8,
+`docs/research/2026-11-30-mlx-lm-qwen3.5-pipeline.md`):**
 
-- that mlx-lm's Qwen3.5 model supports `pipeline()` with an unequal split;
-- which collective operation the Qwen3.5 forward pass ends with (the Qwen2 note in spec 0005 may
-  not apply);
-- the real layer-type pattern of each chosen model.
+- mlx-lm 0.32.2, the version we already lock, splits Qwen3.5 unequally with `pipeline()`, using
+  the same rank mapping as Qwen2. Gemma 4 cannot be split.
+- The Qwen3.5 forward pass ends with the same `all_gather` as Qwen2, so spec 0005's
+  token-agreement check still applies.
+- Qwen3.5 repeats 3 linear-attention layers, then 1 full-attention layer, so only 1 layer in 4
+  holds KV cache. Gemma 4 repeats 5 sliding-window layers, then 1 full-attention layer.
 
 ### 4. How we measure baselines (the advisor's way)
 
