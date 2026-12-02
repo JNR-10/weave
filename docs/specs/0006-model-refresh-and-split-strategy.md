@@ -186,6 +186,9 @@ Slide details are worked out while building the deck.
 
 ## If something goes wrong
 
+Not needed for the demo: Qwen3.5 loaded, the evaluator ran, and the runner recorded how E2
+failed. Kept for the runs after the demo.
+
 - **Qwen3.5 does not load in mlx-lm:** run E1 with Qwen2.5-7B (already locked and measured), say so
   on the slide, and name Qwen3.5 as next.
 - **E2 freezes the Mac:** stop at the time limit and report "did not finish in N minutes". That is
