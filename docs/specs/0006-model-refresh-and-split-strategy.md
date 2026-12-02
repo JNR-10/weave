@@ -129,6 +129,11 @@ time(stage)   = measured time per layer type on that Mac, added up
 
 A failed or out-of-memory run is a result. We report it, not hide it.
 
+**What E1 and E2 show:** a model's size alone does not decide whether one Mac is enough. The 9B
+loads in about 5.5 GiB, yet fails once 4 users send long questions, because memory grows with
+the number of users and the length of their questions (peak about 12 GiB). The 27B does not fit at all. This is why Weave estimates memory from the
+workload, and why splitting across Macs is needed.
+
 ## Who does what until Friday (Dec 4)
 
 ### Mohit: baseline runs
