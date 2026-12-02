@@ -148,7 +148,8 @@ Per cell:
   tokens/s, requests/s.
 - **SLOs and goodput:** the share of requests that meet both the TTFT and the TPOT limit, with the
   limits declared per model in the plan (MLPerf's server limits, TTFT ≤ 2 s and TPOT ≤ 100 ms for
-  an 8B-class model, are the starting point).
+  an 8B-class model, are the starting point). A one-token success has no TPOT, so it is judged on
+  the TTFT limit alone.
 - **Health:** failed requests, out-of-memory requests, peak memory per Mac, swap used during the
   run, thermal state at start and end, and for the adaptive arm the number of switches and the time
   each took.
