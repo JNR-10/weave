@@ -60,3 +60,13 @@ Enumeration stays complete, which is what makes B0–B3 comparable, but it grows
 Twelve thousand candidates is still quick to evaluate, but the output file grows to every
 candidate with its per-stage memory terms. Worth checking its size on the first three-Mac run
 before deciding whether the file needs a summary mode. No change now.
+
+## Nits (no change needed for Phase 1)
+
+- The KV bound uses `prompt + max_new_tokens` tokens. The last generated token never needs its own
+  KV entry, so this is one token conservative. Fine as a bound.
+- `weave.estimator.memory` has its own copy of the positive-integer check that
+  `weave.contracts.reading.positive_int` already provides. It can use the shared one when the
+  estimator changes for layer types.
+- The command reads the state file without naming an encoding. JSON is UTF-8, so this only matters
+  on a machine with another default; `read_text(encoding="utf-8")` would make it explicit.
