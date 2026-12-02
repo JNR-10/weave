@@ -297,6 +297,11 @@ measured requests and trust the wall time they are given.
 
 1. **Agreed.** Mohit had no objection to the defaults, and Jainil approved and merged the pull
    request.
+2. **Still open:** the SLO limits need a team decision, now for the Qwen3.5 sizes.
+3. **Still open:** which prompt set to freeze, and whether its licence allows committing it.
+4. **Yes to both (Mohit).** The run record is a superset of what Phase 1 already writes, and the
+   placement fields will be added when the runner is built. Thermal state, swap and power are read
+   on every run without root, as listed under the validity gates.
 
 ## Plan
 
