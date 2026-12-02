@@ -45,3 +45,18 @@ No blocking findings for Phase 1.
 4. **Snapshot IDs.** Plan IDs ignore budgets and the model revision by design, so a changed
    measurement must always come with a new `snapshot_id`. The Phase 2 profiler must never reuse
    one.
+
+## Size with three Macs
+
+Enumeration stays complete, which is what makes B0–B3 comparable, but it grows quickly:
+
+| Model | Layers | 2 Macs | 3 Macs |
+| --- | --- | --- | --- |
+| Qwen2.5-7B (Phase 1) | 28 | 56 | — |
+| Qwen3.5-9B | 32 | 64 | 2,979 |
+| Qwen3.5-35B-A3B | 40 | 80 | 4,683 |
+| Qwen3.5-27B | 64 | 128 | 12,099 |
+
+Twelve thousand candidates is still quick to evaluate, but the output file grows to every
+candidate with its per-stage memory terms. Worth checking its size on the first three-Mac run
+before deciding whether the file needs a summary mode. No change now.
