@@ -1,9 +1,9 @@
 # Phase 1 Interface Freeze — Contract 2.0.0
 
-- **Status:** Draft, pending Urmi's sign-off. Mohit recorded positions on §11 on 2026-11-08 and Jainil on 2026-11-25; Urmi still needed.
+- **Status:** Signed by all three on 2026-12-02; gate G0 is closed. Positions on §11 were recorded by Mohit on 2026-11-08, Jainil on 2026-11-25 and Urmi on 2026-12-02.
 - **Drafted:** 2026-10-25 by Jainil
 - **Governs:** Revised Phase 1 Implementation Guide v2 (document version) and interface version 2.0.0. The two identifiers are separate.
-- **Sign-off:** [x] Jainil [x] Mohit [ ] Urmi
+- **Sign-off:** [x] Jainil [x] Mohit [x] Urmi
 
 Guide gate G0 requires this record before Phase 1 sign-off. It states the shared names, units and semantics that the three Phase 1 components exchange.
 
@@ -53,12 +53,12 @@ Guide gate G0 requires this record before Phase 1 sign-off. It states the shared
 - **Successful lifecycle:** `process_start → model_load_start → model_load_end →` serial requests `→ process_end`. Each request is `request_start, first_token, token…, first_visible_text, request_end`. `error` ends a failed attempt and is never a successful lifecycle.
 - **Token trace modes:** `full` (per-token rows) is the acceptance mode. `boundary` omits per-token rows and is used only for the matched logging-overhead check.
 
-## 7. Run provenance (proposed on `fix/telemetry-phase1-evidence-checks`; needs agreement)
+## 7. Run provenance (agreed by all three, 2026-12-02)
 
 - `run_summary.json` records `workload_sha256` and `model_lock_sha256` for byte-exact copies of the inputs in the run directory.
 - It records `git_commit` for the checkout the runner was imported from, and `git_dirty` for uncommitted tracked changes. A dirty run also saves `git-diff.patch`.
 - The validator rejects runs that are dirty, have no commit, or whose copied inputs no longer match their hashes.
-- These are additions within 2.0.0; no field is renamed or removed. **Mohit (2026-11-08):** keep under 2.0.0; do not bump. Already enforced by the M4 acceptance validator. **Jainil (2026-11-25):** agree. Still needs Urmi.
+- These are additions within 2.0.0; no field is renamed or removed. **Mohit (2026-11-08):** keep under 2.0.0; do not bump. Already enforced by the M4 acceptance validator. **Jainil (2026-11-25):** agree. **Urmi (2026-12-02):** agree.
 
 ## 8. Model-lock format
 
@@ -69,7 +69,7 @@ Guide gate G0 requires this record before Phase 1 sign-off. It states the shared
 - **Measured:** `source: "measured"`, `simulation: false`, under `results/<run_id>/`.
 - **Simulated:** `source: "simulated"`, `simulation: true`, `SIMULATED-` identities, under `results/SIMULATED-<id>/`. Candidate output always has `simulation: true`, `executable: false`, `runtime_verified: false` and `selected_plan_id: null`.
 - `memory_feasible` means "passes a stated estimate". It never means executable, verified, fastest or selected.
-- Raw evidence is gitignored. **Archive (Mohit, 2026-11-08):** peer zip + SHA-256 under each member's local `donotcheckin/` (see `experiments/phase1/README.md` and `CONTRIBUTING.md`). **Shared backup (Urmi asked, Jainil agreed, PR #3, 2026-11-12):** each zip is also backed up unchanged to the team-only Google Drive folder; the experiment README records its name and SHA-256, and the folder link stays out of the repository. Still needs Urmi.
+- Raw evidence is gitignored. **Archive (Mohit, 2026-11-08):** peer zip + SHA-256 under each member's local `donotcheckin/` (see `experiments/phase1/README.md` and `CONTRIBUTING.md`). **Shared backup (Urmi asked, Jainil agreed, PR #3, 2026-11-12):** each zip is also backed up unchanged to the team-only Google Drive folder; the experiment README records its name and SHA-256, and the folder link stays out of the repository. **Urmi (2026-12-02):** agree; both copies are kept.
 
 ## 10. Phase 1 authorship and long-term ownership
 
@@ -113,3 +113,14 @@ Recorded for team review. With Mohit's and Jainil's boxes checked, G0 closes whe
 | 2 | **Team-only Google Drive folder as the shared backup.** Every evidence zip is uploaded there unchanged, and the experiment README records its name and SHA-256 (my "yes" to Urmi on PR #3, 2026-11-12). Local `donotcheckin/` copies stay. The folder link stays out of the repository. See §9 and `CONTRIBUTING.md`. |
 | 3 | **Agree with Mohit.** Leave `.rocketride/` in the shared `.gitignore`; new personal paths go in `.git/info/exclude`. |
 | 4 | **Agree with Mohit.** Keep the Phase 1 fixture at 4 bytes per element; calibrate bf16 and 256-token steps in P2-E. |
+
+### Urmi positions (2026-12-02)
+
+With this, all three positions are recorded and the open items are settled.
+
+| # | Urmi position |
+| --- | --- |
+| 1 | **Yes — keep under 2.0.0, no version bump.** Same as Mohit and Jainil. The provenance fields are additions, and the validator already enforces them. |
+| 2 | **Both: local copies and the team Drive folder.** Each member keeps the peer zip and its SHA-256 in `donotcheckin/`, and every zip is also uploaded unchanged to the team-only Drive folder, which I asked for on PR #3. The folder link stays out of the repository. |
+| 3 | **Agree with Mohit and Jainil.** Leave `.rocketride/` in the shared `.gitignore`; new personal paths go in `.git/info/exclude`. |
+| 4 | **Agree with Mohit and Jainil.** Keep the Phase 1 fixture at 4 bytes per element. The new Qwen3.5 models make this calibration more important, because only their full-attention layers hold KV cache; it belongs with the per-layer-type estimator in P2-E. |
