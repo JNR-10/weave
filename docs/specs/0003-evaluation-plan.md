@@ -183,7 +183,11 @@ single run.
   2. the candidate has no more failed and out-of-memory requests than the reference (RQ1 says "lower
      p95 latency without more failed requests");
   3. the whole 95% interval of the p95 ratio lies below `1 − margin`.
-- **WORSE** is the same rule the other way round. Anything else is **NO_FINDING**, with the interval
+- **WORSE** is the same rule with the two arms swapped: both cells pass the gates, the reference has
+  no more failed and out-of-memory requests than the candidate, and the whole interval lies above
+  `1 / (1 − margin)`, about 1.053 at a 5% margin. That is exactly "the reference's p95 is below
+  `1 − margin` of the candidate's", so BETTER and WORSE are equally hard to reach; `1 + margin`
+  would make WORSE slightly easier. Anything else is **NO_FINDING**, with the interval
   still reported: a difference smaller than the run-to-run spread is not a result
   (`experiments/README.md`).
 - **Margin:** at least 5%, raised to the reference arm's measured run-to-run spread from the pilot,
